@@ -105,6 +105,12 @@ export function useAntiCheat({ ativo, onInfracao }: Opcoes) {
         captura("Win+Shift+S (Ferramenta de Captura)");
         return;
       }
+      // Mac: Cmd+Shift ainda apertados e a janela perde o foco = Cmd+Shift+4/5 abriu a mira ou a
+      // barra de captura do sistema (o "4"/"5" nunca chega à página).
+      if (ehMac() && comboSuspeito()) {
+        capturaMac("perdeu o foco");
+        return;
+      }
       // Pequeno atraso: se for troca de aba, o visibilitychange chega e ganha a "disputa".
       setTimeout(() => {
         if (document.visibilityState === "visible" && !document.hasFocus()) {
@@ -113,23 +119,52 @@ export function useAntiCheat({ ativo, onInfracao }: Opcoes) {
       }, 300);
     };
     // ---- captura de tela (o que o navegador consegue perceber) ----
+    // O sistema operacional SEMPRE consegue tirar print; a página só percebe sinais e registra.
     // Windows: Print Screen chega como tecla (às vezes só no keyup). Win+Shift+S (Ferramenta de
-    // Captura): a página recebe Win e Shift e logo perde o foco. Mac: Cmd+Shift+3/4/5 é "engolido"
-    // pelo sistema; a página vê Cmd+Shift apertados e soltos sem nenhuma outra tecla.
-    const combo = { armado: false, outraEntrada: false };
+    // Captura): a página recebe Win e Shift e logo perde o foco.
+    // Mac: Cmd+Shift+3/4/5 é "engolido" pelo sistema: a página vê Cmd e Shift descerem e mais
+    // nenhuma tecla. Com a mira (Cmd+Shift+4) ou a barra (Cmd+Shift+5) na tela, nem o "soltar"
+    // do Cmd/Shift chega. Por isso, além do soltar, valem estes sinais com o combo armado:
+    //   * a janela perde o foco;
+    //   * chega um evento (mouse/tecla) já SEM Cmd ou Shift apertados (foram soltos "escondidos");
+    //   * Cmd+Shift ficam parados por mais de 1,2 s (a pessoa está escolhendo a área do print).
+    // Cmd+Shift+Z/K etc. no editor: chega a outra tecla, então não é captura.
+    const combo = { armado: false, outraEntrada: false, em: 0, timer: 0 as ReturnType<typeof setTimeout> | 0 };
     let winShiftEm = 0;
     const captura = (detalhes: string) => {
       sobrescreverAreaDeTransferencia();
       reportar("screenshot", detalhes);
+    };
+    const desarmar = () => {
+      combo.armado = false;
+      if (combo.timer) clearTimeout(combo.timer);
+      combo.timer = 0;
+    };
+    const comboSuspeito = () => combo.armado && !combo.outraEntrada;
+    const capturaMac = (sinal: string) => {
+      desarmar();
+      captura(`Provável Cmd+Shift+3/4/5 (${sinal})`);
+    };
+    /** Evento que chegou sem Cmd/Shift enquanto o combo estava armado: soltaram fora da página. */
+    const conferirModificadores = (e: KeyboardEvent | MouseEvent) => {
+      if (!combo.armado) return;
+      if (e.metaKey && e.shiftKey) return;
+      if (comboSuspeito() && ehMac()) capturaMac("teclas soltas fora da página");
+      else desarmar();
     };
     const naTeclaSolta = (e: KeyboardEvent) => {
       if (e.key === "PrintScreen") {
         captura("Tecla Print Screen");
         return;
       }
+      // keyup de 3/4/5/6 com Cmd+Shift (alguns navegadores entregam só o soltar)
+      if (ehMac() && e.metaKey && e.shiftKey && ["3", "4", "5", "6"].includes(e.key)) {
+        capturaMac(`tecla ${e.key}`);
+        return;
+      }
       if ((e.key === "Meta" || e.key === "Shift") && combo.armado) {
-        if (!combo.outraEntrada && ehMac()) captura("Cmd+Shift soltos sem outra tecla (provável Cmd+Shift+3/4/5)");
-        combo.armado = false;
+        if (comboSuspeito() && ehMac()) capturaMac("Cmd+Shift soltos sem outra tecla");
+        desarmar();
       }
     };
     const naTeclaCaptura = (e: KeyboardEvent): boolean => {
@@ -140,22 +175,39 @@ export function useAntiCheat({ ativo, onInfracao }: Opcoes) {
       }
       if (e.metaKey && e.shiftKey && ["3", "4", "5", "6"].includes(e.key)) {
         e.preventDefault();
-        captura(`Cmd+Shift+${e.key}`);
+        if (ehMac()) capturaMac(`Cmd+Shift+${e.key}`);
+        else captura(`Cmd+Shift+${e.key}`);
         return true;
       }
       if (e.key === "Meta" || e.key === "Shift") {
-        if (e.metaKey && e.shiftKey) {
+        if (e.metaKey && e.shiftKey && !combo.armado) {
           combo.armado = true;
           combo.outraEntrada = false;
+          combo.em = Date.now();
           winShiftEm = Date.now();
+          if (ehMac()) {
+            if (combo.timer) clearTimeout(combo.timer);
+            combo.timer = setTimeout(() => {
+              combo.timer = 0;
+              if (comboSuspeito()) capturaMac("Cmd+Shift segurados sem outra tecla");
+            }, 1200);
+          }
         }
       } else if (combo.armado) {
-        combo.outraEntrada = true; // Cmd+Shift+Z etc. no editor: não é captura
+        if (e.metaKey && e.shiftKey) combo.outraEntrada = true; // Cmd+Shift+Z etc. no editor: não é captura
+        else conferirModificadores(e);
       }
       return false;
     };
-    const naEntradaDoMouse = () => {
-      if (combo.armado) combo.outraEntrada = true;
+    const naEntradaDoMouse = (e: MouseEvent) => {
+      if (!combo.armado) return;
+      if (e.metaKey && e.shiftKey) combo.outraEntrada = true; // Cmd+Shift+clique: uso normal
+      else conferirModificadores(e);
+    };
+    const noMovimentoDoMouse = (e: MouseEvent) => conferirModificadores(e);
+    const naVolta = () => {
+      // Voltou o foco com o combo ainda "armado" (o soltar nunca chegou): foi o print.
+      if (comboSuspeito() && ehMac()) capturaMac("teclas soltas fora da página");
     };
 
     const naTecla = (e: KeyboardEvent) => {
@@ -181,6 +233,8 @@ export function useAntiCheat({ ativo, onInfracao }: Opcoes) {
     window.addEventListener("keydown", naTecla, { capture: true });
     window.addEventListener("keyup", naTeclaSolta, { capture: true });
     window.addEventListener("mousedown", naEntradaDoMouse, { capture: true });
+    window.addEventListener("mousemove", noMovimentoDoMouse, { capture: true, passive: true });
+    window.addEventListener("focus", naVolta);
     document.addEventListener("contextmenu", semMenu);
     window.addEventListener("beforeunload", antesDeSair);
     return () => {
@@ -190,6 +244,9 @@ export function useAntiCheat({ ativo, onInfracao }: Opcoes) {
       window.removeEventListener("keydown", naTecla, { capture: true });
       window.removeEventListener("keyup", naTeclaSolta, { capture: true });
       window.removeEventListener("mousedown", naEntradaDoMouse, { capture: true });
+      window.removeEventListener("mousemove", noMovimentoDoMouse, { capture: true });
+      window.removeEventListener("focus", naVolta);
+      desarmar();
       document.removeEventListener("contextmenu", semMenu);
       window.removeEventListener("beforeunload", antesDeSair);
     };
