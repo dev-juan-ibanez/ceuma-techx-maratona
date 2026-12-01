@@ -21,6 +21,13 @@ map $http_x_forwarded_proto $proto_original {
 server {
     listen 80;
     server_tokens off;
+    # DNS interno do Docker, consultado de novo a cada 10 s. Sem isto, o nginx guarda o IP da API
+    # e do web de quando subiu: ao recriar só a API (docker compose up --build), ele continuava
+    # mandando para o IP antigo e respondia 502 até alguém reiniciá-lo. Com o endereço numa
+    # variável, o proxy_pass resolve o nome de novo.
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    set $api_upstream http://${API_UPSTREAM};
+    set $web_upstream http://${WEB_UPSTREAM};
     # Compressão (o Python offline — Pyodide — cai de ~14 MB para ~5,7 MB)
     gzip on;
     gzip_proxied any;
@@ -32,7 +39,7 @@ server {
     # API direto para o FastAPI (sem passar pelo proxy do Next.js, que corta em 30 s: um envio
     # esperando na fila do juiz chegava ao aluno como erro 500 — achado do teste de carga).
     location /api/ {
-        proxy_pass http://${API_UPSTREAM};
+        proxy_pass $api_upstream;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -42,7 +49,7 @@ server {
     }
 
     location / {
-        proxy_pass http://${WEB_UPSTREAM};
+        proxy_pass $web_upstream;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
