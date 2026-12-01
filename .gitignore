@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+*.db
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+node_modules/
+.next/
+
+# Docker / deploy
+.env
+!.env.example
+
+# backups do banco
+backups/
