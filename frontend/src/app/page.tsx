@@ -1,0 +1,347 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useEffect, useState } from "react";
+
+import { useConfirmar } from "@/components/Modal";
+import { Alerta, Botao, Campo, Entrada } from "@/components/ui";
+import { api, ApiError, sessao } from "@/lib/api";
+import { FAIXA } from "@/lib/format";
+import { esquecerAluno } from "@/lib/sessaoAluno";
+import type { EntrarSalaOut, Faixa, SalaPublica, SessaoAluno } from "@/lib/types";
+
+// Escolhe-se UMA destas; a preta é marcada à parte, junto com ela.
+const FAIXAS: Faixa[] = ["branca", "amarela", "azul"];
+const soAlfanumerico = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+
+function dataLonga(iso: string) {
+  return new Date(iso).toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" });
+}
+
+function CampoCodigo({ rotulo, valor, onChange, autoFocus }: { rotulo: string; valor: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  return (
+    <label className="block">
+      <span className="mb-1 block text-center text-xs font-semibold tracking-widest text-slate-500 uppercase">{rotulo}</span>
+      <input
+        aria-label={rotulo}
+        autoFocus={autoFocus}
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={6}
+        value={valor}
+        onChange={(e) => onChange(soAlfanumerico(e.target.value))}
+        placeholder="••••••"
+        className="w-full rounded-lg border-2 border-slate-300 py-3 text-center font-mono text-3xl font-bold tracking-[0.35em] uppercase placeholder:text-slate-300 focus:border-sky-600 focus:outline-none"
+      />
+    </label>
+  );
+}
+
+export default function EntrarNaSala() {
+  const router = useRouter();
+  const [etapa, setEtapa] = useState<"credenciais" | "cadastro">("credenciais");
+  const [codigo, setCodigo] = useState("");
+  const [senha, setSenha] = useState("");
+  const [sala, setSala] = useState<SalaPublica | null>(null);
+  const [form, setForm] = useState({ nome_completo: "", ra: "", curso: "", periodo: "1", faixa: "" as Faixa | "", faixa_preta: false });
+  const [erro, setErro] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState(false);
+  // Sessão já existente neste navegador (o aluno saiu da prova sem querer)?
+  const [sessaoAtual, setSessaoAtual] = useState<SessaoAluno | null>(null);
+  const [verificandoSessao, setVerificandoSessao] = useState(true);
+  const [bloqueado, setBloqueado] = useState(false);
+  // RA já cadastrado: a única forma de entrar é o código de reentrada dado pelo professor.
+  const [pedirReentrada, setPedirReentrada] = useState(false);
+  const [codigoReentrada, setCodigoReentrada] = useState("");
+  const { confirmar, modalConfirmacao } = useConfirmar();
+
+  useEffect(() => {
+    if (!sessao.get("aluno")) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setVerificandoSessao(false);
+      return;
+    }
+    api<SessaoAluno>("aluno", "/aluno/sessao")
+      .then(setSessaoAtual)
+      .catch((err) => {
+        // Token inválido (ex.: reentrada feita em outro computador): esquece a sessão local.
+        if (err instanceof ApiError && err.status === 401) sessao.limpar("aluno");
+        // Bloqueado: a sessão CONTINUA (o professor pode desbloquear).
+        if (err instanceof ApiError && err.status === 403) setBloqueado(true);
+      })
+      .finally(() => setVerificandoSessao(false));
+  }, []);
+
+  /** Esquece a sessão só NESTE navegador; a prova do colega continua intacta no servidor. */
+  async function naoSouEu() {
+    const ok = await confirmar({
+      titulo: "Não é você?",
+      mensagem: (
+        <>
+          A prova salva neste computador será esquecida e você poderá entrar com outros dados.{" "}
+          <b>Se for você, não confirme:</b> para voltar depois, só com um código de reentrada do professor.
+        </>
+      ),
+      confirmar: "Não sou eu",
+      cancelar: "Sou eu, voltar",
+      perigo: true,
+    });
+    if (!ok) return;
+    esquecerAluno(null);
+    setSessaoAtual(null);
+    setBloqueado(false);
+  }
+
+  const credenciaisOk = codigo.length === 6 && senha.length === 6;
+
+  async function verificar(e: FormEvent) {
+    e.preventDefault();
+    if (!credenciaisOk) return;
+    setEnviando(true);
+    setErro(null);
+    try {
+      const s = await api<SalaPublica>(null, "/salas/verificar", { body: { codigo, senha } });
+      setSala(s);
+      if (s.aceita_entrada) setEtapa("cadastro");
+    } catch (err) {
+      setErro(err instanceof ApiError ? err.message : "Erro inesperado");
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function entrar(e: FormEvent) {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(form.ra)) return setErro("O RA deve ter exatamente 6 números.");
+    if (!form.curso) return setErro("Escolha seu curso.");
+    if (!form.faixa) return setErro("Escolha sua faixa: branca, amarela ou azul.");
+    setEnviando(true);
+    setErro(null);
+    try {
+      const r = await api<EntrarSalaOut>(null, "/salas/entrar", {
+        body: {
+          codigo,
+          senha,
+          ...form,
+          periodo: Number(form.periodo),
+          codigo_reentrada: pedirReentrada && codigoReentrada.length === 6 ? codigoReentrada : null,
+        },
+      });
+      sessao.set("aluno", r.token);
+      router.push("/prova");
+    } catch (err) {
+      setErro(err instanceof ApiError ? err.message : "Erro inesperado");
+      if (err instanceof ApiError && err.status === 404) setEtapa("credenciais");
+      if (err instanceof ApiError && err.status === 409) setPedirReentrada(true); // RA já cadastrado
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <main className="flex flex-1 flex-col items-center justify-center bg-linear-to-br from-slate-900 via-sky-900 to-slate-900 p-4">
+      <div className="mb-8 text-center">
+        <h1 className="text-4xl font-black tracking-tight text-white">
+          Maratona <span className="text-sky-400">Python</span>
+        </h1>
+        <p className="mt-2 text-sky-100/80">Digite o código e a senha da sala informados pelo professor</p>
+      </div>
+
+      <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-2xl">
+        {erro && (
+          <div className="mb-4">
+            <Alerta>{erro}</Alerta>
+          </div>
+        )}
+
+        {verificandoSessao && <p className="py-6 text-center text-sm text-slate-500">Verificando sua sessão...</p>}
+
+        {!verificandoSessao && bloqueado && !sessaoAtual && (
+          <div className="space-y-4 text-center">
+            <div className="rounded-lg bg-red-50 p-4 text-red-900 ring-1 ring-red-200">
+              <p className="font-bold">Sua prova está bloqueada pelo professor.</p>
+              <p className="mt-1 text-sm">Fale com o professor. Quando ele desbloquear, clique em continuar.</p>
+            </div>
+            <Botao className="w-full py-3 text-base" onClick={() => router.push("/prova")}>
+              Continuar
+            </Botao>
+            <button
+              type="button"
+              onClick={() => void naoSouEu()}
+              className="text-sm text-slate-500 underline hover:text-slate-800"
+            >
+              Não sou eu — entrar com outros dados
+            </button>
+          </div>
+        )}
+
+        {!verificandoSessao && sessaoAtual && (
+          <div className="space-y-4 text-center">
+            <div className="rounded-lg bg-sky-50 p-4 ring-1 ring-sky-200">
+              <p className="text-xs font-semibold tracking-wider text-sky-700 uppercase">
+                {sessaoAtual.finalizado || sessaoAtual.situacao === "encerrada" ? "Prova finalizada" : "Você tem uma prova em andamento"}
+              </p>
+              <p className="mt-1 text-lg font-bold">{sessaoAtual.sala_nome}</p>
+              <p className="text-sm text-slate-600">
+                {sessaoAtual.nome_completo} · RA {sessaoAtual.ra}
+              </p>
+            </div>
+            <Botao className="w-full py-3 text-base" onClick={() => router.push("/prova")}>
+              {sessaoAtual.finalizado || sessaoAtual.situacao === "encerrada"
+                ? "Ver meu resultado"
+                : `Continuar como ${sessaoAtual.nome_completo.split(" ")[0]}`}
+            </Botao>
+            <button type="button" onClick={() => void naoSouEu()} className="text-sm text-slate-500 underline hover:text-slate-800">
+              Não sou {sessaoAtual.nome_completo.split(" ")[0]} — entrar com outros dados
+            </button>
+          </div>
+        )}
+
+        {!verificandoSessao && !sessaoAtual && !bloqueado && etapa === "credenciais" && (
+          <form onSubmit={verificar} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <CampoCodigo rotulo="Código da sala" valor={codigo} onChange={setCodigo} autoFocus />
+              <CampoCodigo rotulo="Senha" valor={senha} onChange={setSenha} />
+            </div>
+            {sala && !sala.aceita_entrada && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                <p className="font-bold">{sala.nome}</p>
+                <p className="mt-1">
+                  Esta maratona está agendada para <strong>{dataLonga(sala.inicio_em)}</strong>.
+                </p>
+                <p className="mt-1">
+                  A entrada abre às <strong>{new Date(sala.abre_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</strong>{" "}
+                  desse dia. Volte nesse horário.
+                </p>
+              </div>
+            )}
+            <Botao type="submit" disabled={!credenciaisOk} carregando={enviando} className="w-full py-3 text-base">
+              Entrar
+            </Botao>
+          </form>
+        )}
+
+        {!verificandoSessao && !sessaoAtual && !bloqueado && etapa === "cadastro" && sala && (
+          <form onSubmit={entrar} className="space-y-3">
+            <div className="flex items-center justify-between rounded-md bg-slate-100 px-3 py-2 text-sm">
+              <span>
+                <strong>{sala.nome}</strong> · sala <span className="font-mono tracking-widest">{codigo}</span>
+              </span>
+              <button type="button" className="text-sky-700 hover:underline" onClick={() => setEtapa("credenciais")}>
+                trocar
+              </button>
+            </div>
+            <Campo rotulo="Nome completo">
+              <Entrada
+                required
+                minLength={3}
+                maxLength={150}
+                autoFocus
+                value={form.nome_completo}
+                onChange={(e) => setForm({ ...form, nome_completo: e.target.value })}
+              />
+            </Campo>
+            <div className="grid grid-cols-2 gap-3">
+              <Campo rotulo="RA" dica="6 números">
+                <Entrada
+                  required
+                  inputMode="numeric"
+                  autoComplete="off"
+                  minLength={6}
+                  maxLength={6}
+                  pattern="[0-9]{6}"
+                  title="O RA tem exatamente 6 números"
+                  placeholder="000000"
+                  className="font-mono tracking-widest"
+                  value={form.ra}
+                  // só dígitos: letras, espaços e pontos são descartados enquanto digita (ou ao colar)
+                  onChange={(e) => setForm({ ...form, ra: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+                />
+              </Campo>
+              <Campo rotulo="Período">
+                <Entrada
+                  required
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={form.periodo}
+                  onChange={(e) => setForm({ ...form, periodo: e.target.value })}
+                />
+              </Campo>
+            </div>
+            <Campo rotulo="Curso">
+              <select
+                aria-label="Curso"
+                required
+                value={form.curso}
+                onChange={(e) => setForm({ ...form, curso: e.target.value })}
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-200 focus:outline-none"
+              >
+                <option value="" disabled>
+                  Selecione...
+                </option>
+                {sala.cursos.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </Campo>
+            <fieldset>
+              <legend className="mb-1 text-sm font-medium text-slate-700">Faixa</legend>
+              <p className="mb-2 text-xs text-slate-500">Escolha uma: branca, amarela ou azul. Se você também é faixa preta, marque abaixo.</p>
+              <div className="grid grid-cols-3 gap-2">
+                {FAIXAS.map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    aria-pressed={form.faixa === f}
+                    onClick={() => setForm({ ...form, faixa: f })}
+                    className={`rounded-md py-2 text-sm font-semibold transition ${FAIXA[f].cor} ${
+                      form.faixa === f ? "ring-4 ring-sky-500 ring-offset-1" : "opacity-70 hover:opacity-100"
+                    }`}
+                  >
+                    {FAIXA[f].rotulo}
+                  </button>
+                ))}
+              </div>
+              <label
+                className={`mt-2 flex items-center gap-3 rounded-md px-3 py-2 text-sm font-semibold transition ${
+                  form.faixa_preta ? "bg-slate-900 text-white ring-4 ring-sky-500 ring-offset-1" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={form.faixa_preta}
+                  onChange={(e) => setForm({ ...form, faixa_preta: e.target.checked })}
+                  className="h-4 w-4 accent-slate-900"
+                />
+                Também sou faixa preta
+              </label>
+            </fieldset>
+            {pedirReentrada && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
+                <CampoCodigo rotulo="Código de reentrada (peça ao professor)" valor={codigoReentrada} onChange={setCodigoReentrada} />
+                <p className="mt-2 text-xs text-amber-900">
+                  Este RA já está na prova. Se é você e trocou de computador, o professor gera um código de uso único no painel.
+                </p>
+              </div>
+            )}
+            <p className="text-xs text-slate-500">
+              A prova é feita em tela cheia. Se você trocar de aba, minimizar a janela ou sair da tela cheia, a prova será
+              pausada e o professor será avisado.
+            </p>
+            <Botao type="submit" carregando={enviando} className="w-full py-3 text-base">
+              Entrar na prova
+            </Botao>
+          </form>
+        )}
+      </div>
+
+      <Link href="/professor/login" className="mt-8 text-sm text-sky-200/70 hover:text-white">
+        Sou da equipe (professor, monitor ou admin)
+      </Link>
+      {modalConfirmacao}
+    </main>
+  );
+}

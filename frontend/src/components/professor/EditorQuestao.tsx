@@ -1,0 +1,368 @@
+"use client";
+
+import { useParams, useRouter } from "next/navigation";
+import { type FormEvent, useEffect, useState } from "react";
+
+import EditorCodigo from "@/components/EditorCodigo";
+import Markdown from "@/components/Markdown";
+import { useConfirmar } from "@/components/Modal";
+import { Alerta, AreaTexto, Botao, Campo, Cartao, Carregando, Entrada, SeloStatus } from "@/components/ui";
+import CampoTemas from "@/components/professor/CampoTemas";
+import SeletorResponsavel, { responsavelPadrao } from "@/components/professor/SeletorResponsavel";
+import { api, ApiError } from "@/lib/api";
+import { useEquipe } from "@/lib/equipe";
+import { NIVEIS, NIVEL } from "@/lib/format";
+import type { CasoTeste, Nivel, Questao, QuestaoResumo, Status } from "@/lib/types";
+import { useDados } from "@/lib/useDados";
+
+type Form = Omit<Questao, "id" | "criado_em">;
+
+const VAZIA: Form = {
+  titulo: "",
+  descricao: "",
+  formato_entrada: "",
+  formato_saida: "",
+  limite_tempo_ms: 1000,
+  limite_memoria_mb: 128,
+  rascunho: false,
+  nivel: "facil",
+  temas: [],
+  casos: [
+    { entrada: "", saida_esperada: "", eh_exemplo: true },
+    { entrada: "", saida_esperada: "", eh_exemplo: false },
+  ],
+};
+
+export default function EditorQuestao() {
+  const { id } = useParams<{ id: string }>();
+  const nova = id === "nova";
+  const router = useRouter();
+  const { dados: existente, erro: erroCarga } = useDados<Questao>(nova || !id ? null : `/professor/questoes/${id}`); // sem id: página escondida pelo Next
+  const [f, setF] = useState<Form | null>(nova ? VAZIA : null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const eu = useEquipe();
+  // Temas já usados no banco: viram sugestões no campo de temas.
+  const { dados: banco } = useDados<QuestaoResumo[]>("/professor/questoes");
+  const temasUsados = [...new Set((banco ?? []).flatMap((q) => q.temas ?? []))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const [responsavel, setResponsavel] = useState<number | null>(() => responsavelPadrao(eu));
+  // Alterações ainda não salvas: avisa antes de sair (link do menu, fechar a aba).
+  const [sujo, setSujo] = useState(false);
+  const { confirmar, modalConfirmacao } = useConfirmar();
+  useEffect(() => {
+    if (!sujo) return;
+    const antesDeSair = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const cliqueEmLink = (e: MouseEvent) => {
+      const link = (e.target as HTMLElement).closest("a[href]") as HTMLAnchorElement | null;
+      if (!link || link.target === "_blank" || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void confirmar({
+        titulo: "Sair sem salvar?",
+        mensagem: "Há alterações não salvas nesta questão. Se sair agora, elas serão perdidas.",
+        confirmar: "Sair sem salvar",
+        cancelar: "Continuar editando",
+        perigo: true,
+      }).then((sair) => {
+        if (!sair) return;
+        setSujo(false);
+        router.push(link.getAttribute("href")!);
+      });
+    };
+    window.addEventListener("beforeunload", antesDeSair);
+    document.addEventListener("click", cliqueEmLink, true);
+    return () => {
+      window.removeEventListener("beforeunload", antesDeSair);
+      document.removeEventListener("click", cliqueEmLink, true);
+    };
+  }, [sujo, confirmar, router]);
+
+  useEffect(() => {
+    // Preenche o formulário quando a questão existente chega do servidor.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (existente) setF(existente);
+  }, [existente]);
+
+  if (!f) return erroCarga ? <Alerta>{erroCarga}</Alerta> : <Carregando />;
+  const alterar = (novo: Form) => {
+    setF(novo);
+    setSujo(true);
+  };
+
+  const caso = (i: number, campo: Partial<CasoTeste>) =>
+    alterar({ ...f, casos: f.casos.map((c, j) => (i === j ? { ...c, ...campo } : c)) });
+
+  /** rascunho=true: salva mesmo incompleta (sem validação do formulário). */
+  async function salvarComo(rascunho: boolean) {
+    if (!f!.titulo.trim()) return setErro("Dê ao menos um título para salvar.");
+    setSalvando(true);
+    setErro(null);
+    setOk(null);
+    const corpo = {
+      ...f,
+      rascunho,
+      ...(nova ? { professor_id: responsavel } : {}),
+      casos: f!.casos.map(({ entrada, saida_esperada, eh_exemplo }) => ({ entrada, saida_esperada, eh_exemplo })),
+    };
+    try {
+      const q = nova
+        ? await api<Questao>("professor", "/professor/questoes", { body: corpo })
+        : await api<Questao>("professor", `/professor/questoes/${id}`, { method: "PUT", body: corpo });
+      setSujo(false);
+      if (nova) router.replace(`/professor/questoes/${q.id}`);
+      else {
+        setF(q);
+        setOk(rascunho ? "Rascunho salvo. Publique quando estiver pronta para usar numa sala." : "Questão publicada e salva.");
+      }
+    } catch (err) {
+      setErro(err instanceof ApiError ? err.message : "Erro ao salvar");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  async function excluir() {
+    const ok = await confirmar({
+      titulo: "Excluir questão?",
+      mensagem: (
+        <>
+          A questão <b>{f!.titulo || "sem título"}</b> e seus casos de teste serão excluídos. <b>Isso não pode ser desfeito.</b>
+        </>
+      ),
+      confirmar: "Excluir questão",
+      perigo: true,
+    });
+    if (!ok) return;
+    try {
+      await api("professor", `/professor/questoes/${id}`, { method: "DELETE" });
+      router.replace("/professor/questoes");
+    } catch (err) {
+      setErro(err instanceof ApiError ? err.message : "Erro ao excluir");
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <form
+        onSubmit={(e: FormEvent) => {
+          e.preventDefault();
+          void salvarComo(false);
+        }}
+        className="space-y-6"
+      >
+        <div className="flex items-center justify-between">
+          <h1 className="flex items-center gap-3 text-2xl font-bold">
+            {nova ? "Nova questão" : `Questão #${id}`}
+            {!nova && f.rascunho && <SeloRascunho />}
+          </h1>
+          <div className="flex gap-2">
+            {!nova && eu.papel !== "monitor" && (
+              <Botao type="button" variante="fantasma" className="text-red-600! hover:bg-red-50" onClick={excluir}>
+                Excluir
+              </Botao>
+            )}
+            <Botao
+              type="button"
+              variante="secundario"
+              disabled={salvando}
+              title="Salva mesmo incompleta. Rascunhos não podem ser usados numa sala."
+              onClick={() => void salvarComo(true)}
+            >
+              Salvar rascunho
+            </Botao>
+            <Botao type="submit" carregando={salvando}>
+              {f.rascunho || nova ? "Publicar" : "Salvar"}
+            </Botao>
+          </div>
+        </div>
+        {erro && <Alerta>{erro}</Alerta>}
+        {ok && <Alerta tipo="sucesso">{ok}</Alerta>}
+        {!nova && f.rascunho && !ok && (
+          <Alerta tipo="info">Esta questão é um rascunho: pode ficar incompleta, mas só entra numa sala depois de publicada.</Alerta>
+        )}
+
+        <Cartao className="space-y-4">
+          {nova && <SeletorResponsavel valor={responsavel} onChange={setResponsavel} />}
+          {!nova && f.professor_nome && eu.papel !== "professor" && (
+            <p className="text-xs text-slate-500">Professor responsável: {f.professor_nome}</p>
+          )}
+          <Campo rotulo="Título">
+            <Entrada required maxLength={200} value={f.titulo} onChange={(e) => alterar({ ...f, titulo: e.target.value })} />
+          </Campo>
+          <div className="grid gap-4 sm:grid-cols-[200px_1fr]">
+            <Campo rotulo="Nível">
+              <select
+                aria-label="Nível"
+                value={f.nivel ?? "facil"}
+                onChange={(e) => alterar({ ...f, nivel: e.target.value as Nivel })}
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                {NIVEIS.map((n) => (
+                  <option key={n} value={n}>
+                    {NIVEL[n].rotulo}
+                  </option>
+                ))}
+              </select>
+            </Campo>
+            <div>
+              <span className="mb-1 block text-sm font-medium text-slate-700">Temas</span>
+              <CampoTemas valor={f.temas ?? []} onChange={(temas) => alterar({ ...f, temas })} sugestoes={temasUsados} />
+              <span className="mt-1 block text-xs text-slate-500">Ajuda a encontrar a questão no banco (até 10).</span>
+            </div>
+          </div>
+          <div>
+            <div className="mb-1 flex items-center justify-between">
+              <span className="text-sm font-medium text-slate-700">Descrição (Markdown)</span>
+              <button type="button" className="text-sm text-sky-700 hover:underline" onClick={() => setPreview(!preview)}>
+                {preview ? "Editar" : "Pré-visualizar"}
+              </button>
+            </div>
+            {preview ? (
+              <div className="min-h-40 rounded-md border border-slate-200 p-3">
+                <Markdown>{f.descricao || "_(vazio)_"}</Markdown>
+              </div>
+            ) : (
+              <AreaTexto required rows={8} value={f.descricao} onChange={(e) => alterar({ ...f, descricao: e.target.value })} />
+            )}
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <Campo rotulo="Formato da entrada">
+              <AreaTexto rows={3} value={f.formato_entrada} onChange={(e) => alterar({ ...f, formato_entrada: e.target.value })} />
+            </Campo>
+            <Campo rotulo="Formato da saída">
+              <AreaTexto rows={3} value={f.formato_saida} onChange={(e) => alterar({ ...f, formato_saida: e.target.value })} />
+            </Campo>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Campo rotulo="Limite de tempo (ms)" dica="Tempo de CPU por caso de teste (100–10000).">
+              <Entrada
+                type="number"
+                min={100}
+                max={10000}
+                required
+                value={f.limite_tempo_ms}
+                onChange={(e) => alterar({ ...f, limite_tempo_ms: Number(e.target.value) })}
+              />
+            </Campo>
+            <Campo rotulo="Limite de memória (MB)" dica="32–512.">
+              <Entrada
+                type="number"
+                min={32}
+                max={512}
+                required
+                value={f.limite_memoria_mb}
+                onChange={(e) => alterar({ ...f, limite_memoria_mb: Number(e.target.value) })}
+              />
+            </Campo>
+          </div>
+        </Cartao>
+
+        <div>
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-lg font-semibold">Casos de teste</h2>
+            <Botao
+              type="button"
+              variante="secundario"
+              onClick={() => alterar({ ...f, casos: [...f.casos, { entrada: "", saida_esperada: "", eh_exemplo: false }] })}
+            >
+              + Caso
+            </Botao>
+          </div>
+          <p className="mb-3 text-sm text-slate-500">
+            Casos marcados como <strong>exemplo</strong> aparecem no enunciado e no botão “Executar”. Os demais ficam ocultos e
+            só são usados no “Enviar”.
+          </p>
+          <div className="space-y-3">
+            {f.casos.map((c, i) => (
+              <Cartao key={i} className={c.eh_exemplo ? "border-sky-300" : ""}>
+                <div className="mb-2 flex items-center gap-4">
+                  <span className="font-semibold">Caso {i + 1}</span>
+                  <label className="flex items-center gap-1.5 text-sm">
+                    <input type="checkbox" checked={c.eh_exemplo} onChange={(e) => caso(i, { eh_exemplo: e.target.checked })} />
+                    Exemplo (visível ao aluno)
+                  </label>
+                  <div className="flex-1" />
+                  <button
+                    type="button"
+                    className="text-sm text-red-600 hover:underline disabled:opacity-30"
+                    disabled={f.casos.length <= 1}
+                    onClick={() => alterar({ ...f, casos: f.casos.filter((_, j) => j !== i) })}
+                  >
+                    Remover
+                  </button>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Campo rotulo="Entrada (stdin)">
+                    <AreaTexto rows={4} value={c.entrada} onChange={(e) => caso(i, { entrada: e.target.value })} />
+                  </Campo>
+                  <Campo rotulo="Saída esperada">
+                    <AreaTexto rows={4} required value={c.saida_esperada} onChange={(e) => caso(i, { saida_esperada: e.target.value })} />
+                  </Campo>
+                </div>
+              </Cartao>
+            ))}
+          </div>
+        </div>
+      </form>
+
+      {!nova && <TestarSolucao questaoId={Number(id)} />}
+      {modalConfirmacao}
+    </div>
+  );
+}
+
+function TestarSolucao({ questaoId }: { questaoId: number }) {
+  const [codigo, setCodigo] = useState("# Solução de referência\n");
+  const [r, setR] = useState<{ status: Status; casos_aprovados: number; casos_total: number; tempo_max_ms: number; stderr: string | null } | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  const [rodando, setRodando] = useState(false);
+
+  async function testar() {
+    setRodando(true);
+    setErro(null);
+    setR(null);
+    try {
+      setR(await api("professor", `/professor/questoes/${questaoId}/testar`, { body: { codigo } }));
+    } catch (err) {
+      setErro(err instanceof ApiError ? err.message : "Erro");
+    } finally {
+      setRodando(false);
+    }
+  }
+
+  return (
+    <Cartao className="space-y-3">
+      <div>
+        <h2 className="text-lg font-semibold">Validar com a solução de referência</h2>
+        <p className="text-sm text-slate-500">
+          Roda seu código em todos os casos salvos, no mesmo sandbox dos alunos. Use para conferir as saídas esperadas e o
+          limite de tempo.
+        </p>
+      </div>
+      <div className="h-64 overflow-hidden rounded-md">
+        <EditorCodigo valor={codigo} onChange={setCodigo} />
+      </div>
+      <div className="flex items-center gap-3">
+        <Botao onClick={testar} carregando={rodando}>
+          Testar
+        </Botao>
+        {r && (
+          <span className="flex items-center gap-2 text-sm">
+            <SeloStatus status={r.status} /> {r.casos_aprovados}/{r.casos_total} casos · {r.tempo_max_ms} ms
+          </span>
+        )}
+      </div>
+      {erro && <Alerta>{erro}</Alerta>}
+      {r?.stderr && <pre className="max-h-48 overflow-auto rounded bg-red-950 p-3 font-mono text-xs text-red-200">{r.stderr}</pre>}
+    </Cartao>
+  );
+}
+
+const SeloRascunho = () => (
+  <span className="rounded bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800 ring-1 ring-violet-300">Rascunho</span>
+);
