@@ -55,6 +55,7 @@ def test_admin_ve_e_gerencia_tudo(client, equipe):
 def test_monitor_ajuda_so_os_professores_vinculados(client, equipe):
     sala1, q1 = preparar_sala(client, equipe["p1"])
     sala2, q2 = preparar_sala(client, equipe["p2"])
+    client.put(f"/api/professor/questoes/{q2['id']}", json={**QUESTAO, "privada": True}, headers=equipe["p2"])
     m = equipe["mon"]
     assert client.get(f"/api/professor/salas/{sala1['id']}", headers=m).status_code == 200
     assert client.get(f"/api/professor/salas/{sala2['id']}", headers=m).status_code == 404  # não vinculado
@@ -208,3 +209,87 @@ def test_quem_pode_excluir_sala(client, equipe):
         assert db.query(Submissao).filter_by(sala_id=sala["id"]).count() == 0
     reg = client.get("/api/admin/auditoria?acao=sala.excluir", headers=equipe["admin"]).json()["registros"][0]
     assert "1 aluno(s) e 1 envio(s)" in reg["descricao"] and reg["usuario_nome"] == "Admin"
+
+
+def test_questao_publica_e_da_equipe_e_privada_so_do_dono(client, equipe):
+    # Pública (padrão): p2 vê, edita e usa numa sala; não exclui nem torna privada.
+    pub = client.post("/api/professor/questoes", json=QUESTAO, headers=equipe["p1"]).json()
+    assert pub["privada"] is False and pub["minha"] is True
+    vista = client.get(f"/api/professor/questoes/{pub['id']}", headers=equipe["p2"]).json()
+    assert vista["minha"] is False
+    r = client.put(
+        f"/api/professor/questoes/{pub['id']}",
+        json={**QUESTAO, "titulo": "Editada pelo P2", "privada": True},
+        headers=equipe["p2"],
+    )
+    assert r.status_code == 200 and r.json()["titulo"] == "Editada pelo P2" and r.json()["privada"] is False
+    assert client.delete(f"/api/professor/questoes/{pub['id']}", headers=equipe["p2"]).status_code == 404
+    sala = client.post(
+        "/api/professor/salas",
+        json={
+            "nome": "Sala P2",
+            "inicio_em": "2030-01-01T10:00:00Z",
+            "duracao_minutos": 60,
+            "questao_ids": [pub["id"]],
+        },
+        headers=equipe["p2"],
+    )
+    assert sala.status_code == 201, sala.text
+
+    # O dono a torna privada: some para p2, mas continua na sala onde já estava.
+    r = client.put(f"/api/professor/questoes/{pub['id']}", json={**QUESTAO, "privada": True}, headers=equipe["p1"])
+    assert r.json()["privada"] is True
+    assert pub["id"] not in [q["id"] for q in client.get("/api/professor/questoes", headers=equipe["p2"]).json()]
+    assert client.get(f"/api/professor/questoes/{pub['id']}", headers=equipe["p2"]).status_code == 404
+    sid = sala.json()["id"]
+    assert (
+        client.put(
+            f"/api/professor/salas/{sid}/questoes", json={"questao_ids": [pub["id"]]}, headers=equipe["p2"]
+        ).status_code
+        == 200
+    )
+    # Monitor de p1 e admin continuam vendo a privada.
+    for quem in ("mon", "admin"):
+        ids = [q["id"] for q in client.get("/api/professor/questoes", headers=equipe[quem]).json()]
+        assert pub["id"] in ids, quem
+
+
+def test_bloqueio_manual_exige_justificativa_e_aparece_para_o_aluno(client, equipe):
+    sala, _ = preparar_sala(client, equipe["p1"])
+    aluno = entrar(client, sala).json()
+    ha = {"Authorization": f"Bearer {aluno['token']}"}
+    url = f"/api/professor/salas/{sala['id']}/alunos/{aluno['aluno_id']}"
+    assert client.post(f"{url}/bloquear", headers=equipe["mon"]).status_code == 422
+    assert client.post(f"{url}/bloquear", headers=equipe["mon"], json={"motivo": "  "}).status_code == 422
+    r = client.post(f"{url}/bloquear", headers=equipe["mon"], json={"motivo": "Usando o  celular"})
+    assert r.status_code == 200 and r.json()["motivo_bloqueio"] == "Bloqueado por Monitor: Usando o celular"
+    est = client.get("/api/aluno/estado", headers=ha).json()
+    assert est["bloqueado"] and est["motivo_bloqueio"] == "Bloqueado por Monitor: Usando o celular"
+    painel = client.get(f"/api/professor/salas/{sala['id']}/alunos", headers=equipe["p1"]).json()[0]
+    assert painel["motivo_bloqueio"].endswith("Usando o celular")
+    aud = client.get("/api/admin/auditoria", headers=equipe["admin"]).json()["registros"]
+    assert any("Justificativa: Usando o celular" in x["descricao"] for x in aud)
+    # Desbloquear limpa a justificativa.
+    client.post(f"{url}/desbloquear", headers=equipe["p1"])
+    assert client.get("/api/aluno/estado", headers=ha).json()["motivo_bloqueio"] is None
+
+
+def test_bloqueio_automatico_explica_o_motivo(client, equipe):
+    sala, _ = preparar_sala(client, equipe["p1"], max_infracoes=3)
+    aluno = entrar(client, sala).json()
+    ha = {"Authorization": f"Bearer {aluno['token']}"}
+    for tipo in ("fullscreen_exit", "screenshot", "fullscreen_exit"):
+        est = client.post("/api/aluno/infracoes", json={"tipo": tipo}, headers=ha).json()
+        client.post("/api/aluno/retomar", headers=ha)
+    assert est["bloqueado"]
+    assert est["motivo_bloqueio"] == (
+        "Bloqueio automático: atingiu o limite de 3 infrações (2× Saiu da tela cheia, 1× Captura de tela)."
+    )
+    aud = client.get("/api/admin/auditoria", headers=equipe["admin"]).json()["registros"]
+    assert any(x["usuario_nome"] == "Sistema" and "Bloqueio automático" in x["descricao"] for x in aud)
+
+
+def test_periodo_vai_de_1_a_10(client, equipe):
+    sala, _ = preparar_sala(client, equipe["p1"])
+    assert entrar(client, sala, periodo=11).status_code == 422
+    assert entrar(client, sala, ra="2", periodo=10).status_code in (200, 201)

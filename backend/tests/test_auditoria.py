@@ -16,7 +16,7 @@ def test_acoes_da_sala_ficam_no_historico_com_autor_e_papel(client, equipe):
     m = equipe["mon"]
     aluno = entrar(client, sala).json()
     aid = aluno["aluno_id"]
-    client.post(f"/api/professor/salas/{sid}/alunos/{aid}/bloquear", headers=m)
+    client.post(f"/api/professor/salas/{sid}/alunos/{aid}/bloquear", headers=m, json={"motivo": "Celular na mesa"})
     client.post(f"/api/professor/salas/{sid}/alunos/{aid}/desbloquear", headers=equipe["p1"])
     client.patch(f"/api/professor/salas/{sid}", json={"duracao_minutos": 90, "nome": "Sala"}, headers=m)
     client.post(f"/api/professor/salas/{sid}/nova-senha", headers=m)

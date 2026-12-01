@@ -38,6 +38,8 @@ class QuestaoIn(BaseModel):
     professor_id: int | None = None
     nivel: Nivel = "facil"
     temas: list[str] = Field(default_factory=list, max_length=10)
+    # Privada: só o dono vê (e seus monitores e o admin). Pública: toda a equipe vê e edita.
+    privada: bool = False
 
     @field_validator("temas")
     @classmethod
@@ -79,6 +81,9 @@ class QuestaoResumoOut(BaseModel):
     criado_em: datetime
     nivel: Nivel = "facil"
     temas: list[str] = []
+    privada: bool = False
+    # A questão é de quem está vendo (ou de um professor que ele auxilia): pode excluir e mudar a privacidade.
+    minha: bool = True
 
 
 class QuestaoOut(BaseModel):
@@ -96,6 +101,9 @@ class QuestaoOut(BaseModel):
     criado_em: datetime
     nivel: Nivel = "facil"
     temas: list[str] = []
+    privada: bool = False
+    # A questão é de quem está vendo (ou de um professor que ele auxilia): pode excluir e mudar a privacidade.
+    minha: bool = True
 
 
 class TestarSolucaoIn(BaseModel):
@@ -243,6 +251,7 @@ class AlunoPainelOut(BaseModel):
     faixa_preta: bool = False
     pausado: bool
     bloqueado: bool
+    motivo_bloqueio: str | None = None
     reentrada_liberada: bool
     total_infracoes: int
     resolvidas: int
@@ -301,3 +310,17 @@ class SubmissaoProfOut(BaseModel):
     codigo: str
     stderr: str | None
     origem: OrigemEnvio  # online | offline | pendrive
+
+
+class BloquearAlunoIn(BaseModel):
+    """Justificativa obrigatória do bloqueio manual (aparece para o aluno, no painel e na auditoria)."""
+
+    motivo: str = Field(min_length=3, max_length=300)
+
+    @field_validator("motivo")
+    @classmethod
+    def _limpar(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 3:
+            raise ValueError("Escreva a justificativa do bloqueio")
+        return v

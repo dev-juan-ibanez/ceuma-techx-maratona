@@ -44,7 +44,7 @@ class EntrarSalaIn(BaseModel):
     # RA: exatamente 6 dígitos (só números).
     ra: str = Field(pattern=r"^[0-9]{6}$")
     curso: str = Field(min_length=2, max_length=120)
-    periodo: int = Field(ge=1, le=20)
+    periodo: int = Field(ge=1, le=10)
     faixa: Faixa  # branca, amarela ou azul (exatamente uma)
     faixa_preta: bool = False  # adicional, marcada junto com uma das três
     # Só para quem já está cadastrado e trocou de computador: código de uso único dado pelo professor.
@@ -220,6 +220,7 @@ class InfracaoIn(BaseModel):
 class EstadoAntiCheatOut(BaseModel):
     pausado: bool
     bloqueado: bool
+    motivo_bloqueio: str | None = None
     total_infracoes: int
 
 

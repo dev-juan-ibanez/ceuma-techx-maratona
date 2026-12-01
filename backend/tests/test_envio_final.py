@@ -64,7 +64,11 @@ def test_quem_nao_entregou_tem_o_ultimo_codigo_enviado(client):
 
     davi = entrar(client, sala, ra="004").json()  # bloqueado e ninguém liberou até o fim: envia também
     _rascunho(client, davi, q1["id"], "print('CORRETO')")
-    client.post(f"/api/professor/salas/{sala['id']}/alunos/{davi['aluno_id']}/bloquear", headers=h)
+    client.post(
+        f"/api/professor/salas/{sala['id']}/alunos/{davi['aluno_id']}/bloquear",
+        headers=h,
+        json={"motivo": "Celular na mesa"},
+    )
 
     # Durante a prova (e na folga logo depois do fim) nada é enviado.
     assert _rodar() == {}
@@ -181,7 +185,7 @@ def test_professor_ou_monitor_encerra_a_prova_de_um_aluno_bloqueado(client):
     rui = entrar(client, sala, ra="007").json()
     _rascunho(client, rui, q1["id"], "print('CORRETO')")
     url = f"/api/professor/salas/{sala['id']}/alunos/{rui['aluno_id']}"
-    client.post(f"{url}/bloquear", headers=h)
+    client.post(f"{url}/bloquear", headers=h, json={"motivo": "Celular na mesa"})
 
     r = client.post(f"{url}/encerrar", headers=h)
     assert r.status_code == 200 and r.json()["enviados"] == 1

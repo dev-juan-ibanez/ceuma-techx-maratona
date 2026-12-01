@@ -36,6 +36,8 @@ class Aluno(Base, TimestampMixin):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     pausado: Mapped[bool] = mapped_column(default=False)  # anti-cheat: pausa após infração
     bloqueado: Mapped[bool] = mapped_column(default=False)  # bloqueio definitivo (professor/limite)
+    # Por que foi bloqueado: justificativa da equipe ou o resumo do bloqueio automático.
+    motivo_bloqueio: Mapped[str | None] = mapped_column(String(500))
     # Reentrada (trocou de computador/navegador): o professor gera um código de USO ÚNICO e o
     # entrega pessoalmente ao aluno. Sem ele, ninguém entra com o RA de quem já está cadastrado.
     reentrada_liberada: Mapped[bool] = mapped_column(default=False)

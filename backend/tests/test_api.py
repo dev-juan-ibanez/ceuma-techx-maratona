@@ -165,6 +165,8 @@ def test_professor_nao_acessa_recursos_de_outro(client):
     h1 = login(client, "p1@x.com", "senha-p1-segura")
     h2 = login(client, "p2@x.com", "senha-p2-segura")
     sala, q = preparar_sala(client, h1)
+    # Questão privada do P1 (as públicas são da equipe toda: ver test_papeis).
+    client.put(f"/api/professor/questoes/{q['id']}", json={**QUESTAO, "privada": True}, headers=h1)
     assert client.get(f"/api/professor/salas/{sala['id']}", headers=h2).status_code == 404
     assert client.get(f"/api/professor/questoes/{q['id']}", headers=h2).status_code == 404
     assert client.get(f"/api/professor/salas/{sala['id']}/relatorio.csv", headers=h2).status_code == 404
@@ -695,7 +697,7 @@ def test_sala_criada_ja_com_questoes_e_validacao(client):
     assert [x["questao_id"] for x in r.json()["questoes"]] == [q[2], q[0], q[1]]
     assert r.json()["primeira_aquecimento"] is True and r.json()["embaralhar_questoes"] is True  # padrão
     # questão de outro professor, repetida ou em rascunho: recusado
-    alheia = client.post("/api/professor/questoes", json=QUESTAO, headers=h2).json()["id"]
+    alheia = client.post("/api/professor/questoes", json={**QUESTAO, "privada": True}, headers=h2).json()["id"]
     assert client.post("/api/professor/salas", json={**base, "questao_ids": [alheia]}, headers=h).status_code == 404
     assert client.post("/api/professor/salas", json={**base, "questao_ids": [q[0], q[0]]}, headers=h).status_code == 422
     rasc = client.post("/api/professor/questoes", json={"titulo": "Meia", "rascunho": True}, headers=h).json()["id"]
@@ -730,11 +732,11 @@ def test_depois_de_encerrada_as_acoes_sobre_alunos_ficam_bloqueadas(client):
     base = f"/api/professor/salas/{sala['id']}/alunos/{aluno['aluno_id']}"
     client.post(f"/api/professor/salas/{sala['id']}/encerrar", headers=h)
     for acao in ("liberar", "bloquear", "desbloquear", "reentrada", "encerrar"):
-        r = client.post(f"{base}/{acao}", headers=h)
+        r = client.post(f"{base}/{acao}", headers=h, json={"motivo": "Celular na mesa"})
         assert r.status_code == 409 and "encerrada" in r.json()["detail"], acao
     # reabrir libera as ações de novo
     client.post(f"/api/professor/salas/{sala['id']}/iniciar", headers=h)
-    assert client.post(f"{base}/bloquear", headers=h).status_code == 200
+    assert client.post(f"{base}/bloquear", headers=h, json={"motivo": "Celular na mesa"}).status_code == 200
 
 
 def test_questao_com_nivel_e_temas(client):

@@ -259,14 +259,19 @@ export default function EntrarNaSala() {
                 />
               </Campo>
               <Campo rotulo="Período">
-                <Entrada
+                <select
+                  aria-label="Período"
                   required
-                  type="number"
-                  min={1}
-                  max={20}
                   value={form.periodo}
                   onChange={(e) => setForm({ ...form, periodo: e.target.value })}
-                />
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-200 focus:outline-none"
+                >
+                  {Array.from({ length: 10 }, (_, i) => String(i + 1)).map((n) => (
+                    <option key={n} value={n}>
+                      {n}º período
+                    </option>
+                  ))}
+                </select>
               </Campo>
             </div>
             <Campo rotulo="Curso">

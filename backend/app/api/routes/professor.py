@@ -15,7 +15,7 @@ from app.api.deps import DB, Judge, ProfessorAtual
 from app.api.routes.aluno import relatorio_out
 from app.core.nota import calcular_nota
 from app.core.offline import PacoteInvalido
-from app.core.permissoes import dono_para_criar, exigir_pode_excluir, filtro_dono
+from app.core.permissoes import dono_para_criar, eh_dono, exigir_pode_excluir, filtro_dono, filtro_questao_visivel
 from app.core.security import gerar_codigo_sala, hash_token
 from app.judge import SandboxError
 from app.models import (
@@ -38,6 +38,7 @@ from app.reports import gerar_csv_infracoes, gerar_csv_notas, gerar_csv_submisso
 from app.schemas.aluno import RelatorioSincronizacaoOut
 from app.schemas.professor import (
     AlunoPainelOut,
+    BloquearAlunoIn,
     CasoTestadoOut,
     CasoTesteOut,
     DefinirQuestoesIn,
@@ -62,12 +63,10 @@ router = APIRouter(prefix="/api/professor", tags=["professor"])
 
 
 # ================================================================== helpers
-def _questao_do_prof(db: DB, prof: Professor, questao_id: int) -> Questao:
-    q = db.scalar(
-        select(Questao)
-        .where(Questao.id == questao_id, filtro_dono(Questao.professor_id, prof))
-        .options(selectinload(Questao.casos))
-    )
+def _questao_do_prof(db: DB, prof: Professor, questao_id: int, *, so_dono: bool = False) -> Questao:
+    """Questão que o usuário enxerga (as dele + as públicas). `so_dono`: exige ser dono (excluir)."""
+    filtro = filtro_dono(Questao.professor_id, prof) if so_dono else filtro_questao_visivel(prof)
+    q = db.scalar(select(Questao).where(Questao.id == questao_id, filtro).options(selectinload(Questao.casos)))
     if q is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Questão não encontrada")
     return q
@@ -99,7 +98,7 @@ def _aluno_da_sala(db: DB, sala: Sala, aluno_id: int) -> Aluno:
     return a
 
 
-def _questao_out(q: Questao) -> QuestaoOut:
+def _questao_out(q: Questao, prof: Professor) -> QuestaoOut:
     return QuestaoOut(
         id=q.id,
         titulo=q.titulo,
@@ -114,6 +113,8 @@ def _questao_out(q: Questao) -> QuestaoOut:
         criado_em=como_utc(q.criado_em),
         nivel=q.nivel,
         temas=q.temas or [],
+        privada=q.privada,
+        minha=eh_dono(prof, q.professor_id),
         casos=[
             CasoTesteOut(
                 id=c.id, ordem=c.ordem, entrada=c.entrada, saida_esperada=c.saida_esperada, eh_exemplo=c.eh_exemplo
@@ -163,7 +164,7 @@ def _ts(dt: datetime | None) -> datetime | None:
 def listar_questoes(prof: ProfessorAtual, db: DB) -> list[QuestaoResumoOut]:
     qs = db.scalars(
         select(Questao)
-        .where(filtro_dono(Questao.professor_id, prof))
+        .where(filtro_questao_visivel(prof))
         .order_by(Questao.id.desc())
         .options(selectinload(Questao.casos))
     )
@@ -180,12 +181,14 @@ def listar_questoes(prof: ProfessorAtual, db: DB) -> list[QuestaoResumoOut]:
             criado_em=como_utc(q.criado_em),
             nivel=q.nivel,
             temas=q.temas or [],
+            privada=q.privada,
+            minha=eh_dono(prof, q.professor_id),
         )
         for q in qs
     ]
 
 
-def _aplicar_questao(q: Questao, dados: QuestaoIn) -> None:
+def _aplicar_questao(q: Questao, dados: QuestaoIn, *, pode_privacidade: bool = True) -> None:
     q.titulo = dados.titulo
     q.descricao = dados.descricao
     q.formato_entrada = dados.formato_entrada
@@ -195,6 +198,8 @@ def _aplicar_questao(q: Questao, dados: QuestaoIn) -> None:
     q.rascunho = dados.rascunho
     q.nivel = dados.nivel
     q.temas = list(dados.temas)
+    if pode_privacidade:  # quem não é dono edita uma questão pública, mas não a torna privada
+        q.privada = dados.privada
     q.casos = [
         CasoTeste(entrada=c.entrada, saida_esperada=c.saida_esperada, eh_exemplo=c.eh_exemplo, ordem=i)
         for i, c in enumerate(dados.casos)
@@ -215,12 +220,12 @@ def criar_questao(dados: QuestaoIn, prof: ProfessorAtual, db: DB) -> QuestaoOut:
         alvo_tipo="questao",
         alvo_id=q.id,
     )
-    return _questao_out(q)
+    return _questao_out(q, prof)
 
 
 @router.get("/questoes/{questao_id}", response_model=QuestaoOut)
 def obter_questao(questao_id: int, prof: ProfessorAtual, db: DB) -> QuestaoOut:
-    return _questao_out(_questao_do_prof(db, prof, questao_id))
+    return _questao_out(_questao_do_prof(db, prof, questao_id), prof)
 
 
 @router.put("/questoes/{questao_id}", response_model=QuestaoOut)
@@ -230,18 +235,24 @@ def atualizar_questao(questao_id: int, dados: QuestaoIn, prof: ProfessorAtual, d
         em_uso = db.scalar(select(func.count()).select_from(SalaQuestao).where(SalaQuestao.questao_id == q.id))
         if em_uso:
             raise HTTPException(status.HTTP_409_CONFLICT, "Esta questão está numa sala: não pode voltar a ser rascunho")
-    era_rascunho = q.rascunho
-    _aplicar_questao(q, dados)
+    era_rascunho, era_privada = q.rascunho, q.privada
+    dono = eh_dono(prof, q.professor_id)
+    _aplicar_questao(q, dados, pode_privacidade=dono)
     db.commit()
     acao, verbo = ("questao.publicar", "Publicou") if era_rascunho and not q.rascunho else ("questao.editar", "Editou")
-    registrar(db, prof, acao, f'{verbo} a questão "{q.titulo}"', alvo_tipo="questao", alvo_id=q.id)
-    return _questao_out(q)
+    extra = ""
+    if q.privada != era_privada:
+        extra = " e a tornou privada" if q.privada else " e a tornou pública"
+    if not dono:
+        extra += f" (questão pública de {q.professor.nome})"
+    registrar(db, prof, acao, f'{verbo} a questão "{q.titulo}"{extra}', alvo_tipo="questao", alvo_id=q.id)
+    return _questao_out(q, prof)
 
 
 @router.delete("/questoes/{questao_id}", status_code=status.HTTP_204_NO_CONTENT)
 def excluir_questao(questao_id: int, prof: ProfessorAtual, db: DB) -> Response:
     exigir_pode_excluir(prof)
-    q = _questao_do_prof(db, prof, questao_id)
+    q = _questao_do_prof(db, prof, questao_id, so_dono=True)
     em_uso = db.scalar(select(func.count()).select_from(SalaQuestao).where(SalaQuestao.questao_id == q.id))
     com_envios = db.scalar(select(func.count()).select_from(Submissao).where(Submissao.questao_id == q.id))
     if em_uso or com_envios:
@@ -506,12 +517,16 @@ def encerrar_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> SalaOut:
     return _sala_out(db, s)
 
 
-def _validar_questoes_para_sala(db: DB, prof: Professor, questao_ids: list[int]) -> None:
-    """Todas existem, o usuário tem acesso e nenhuma está em rascunho."""
+def _validar_questoes_para_sala(
+    db: DB, prof: Professor, questao_ids: list[int], ja_na_sala: frozenset[int] = frozenset()
+) -> None:
+    """Todas existem, o usuário tem acesso e nenhuma está em rascunho.
+
+    As que JÁ estão na sala continuam valendo mesmo que o dono as tenha tornado privadas depois."""
     if not questao_ids:
         return
-    validas = set(
-        db.scalars(select(Questao.id).where(Questao.id.in_(questao_ids), filtro_dono(Questao.professor_id, prof)))
+    validas = set(db.scalars(select(Questao.id).where(Questao.id.in_(questao_ids), filtro_questao_visivel(prof)))) | (
+        set(questao_ids) & ja_na_sala
     )
     if validas != set(questao_ids):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Questão inexistente ou sem acesso")
@@ -525,8 +540,8 @@ def _validar_questoes_para_sala(db: DB, prof: Professor, questao_ids: list[int])
 @router.put("/salas/{sala_id}/questoes", response_model=SalaOut)
 def definir_questoes(sala_id: int, dados: DefinirQuestoesIn, prof: ProfessorAtual, db: DB) -> SalaOut:
     s = _sala_do_prof(db, prof, sala_id)
-    _validar_questoes_para_sala(db, prof, dados.questao_ids)
     antes = [sq.questao_id for sq in s.questoes]
+    _validar_questoes_para_sala(db, prof, dados.questao_ids, frozenset(antes))
     s.questoes.clear()
     db.flush()  # remove antes de inserir, para não violar UNIQUE(sala, ordem)
     s.questoes.extend(SalaQuestao(questao_id=qid, ordem=i) for i, qid in enumerate(dados.questao_ids))
@@ -618,6 +633,7 @@ def listar_alunos(sala_id: int, prof: ProfessorAtual, db: DB) -> list[AlunoPaine
             faixa_preta=a.faixa_preta,
             pausado=a.pausado,
             bloqueado=a.bloqueado,
+            motivo_bloqueio=a.motivo_bloqueio if a.bloqueado else None,
             reentrada_liberada=bool(
                 a.reentrada_liberada and a.reentrada_expira_em and como_utc(a.reentrada_expira_em) > agora
             ),
@@ -634,7 +650,9 @@ def listar_alunos(sala_id: int, prof: ProfessorAtual, db: DB) -> list[AlunoPaine
     ]
 
 
-def _acao_aluno(sala_id: int, aluno_id: int, prof: Professor, db: DB, acao: str, verbo: str, **campos: bool) -> dict:
+def _acao_aluno(
+    sala_id: int, aluno_id: int, prof: Professor, db: DB, acao: str, verbo: str, complemento: str = "", **campos
+) -> dict:
     s = _sala_do_prof(db, prof, sala_id)
     _exigir_sala_nao_encerrada(s)
     a = _aluno_da_sala(db, s, aluno_id)
@@ -642,9 +660,20 @@ def _acao_aluno(sala_id: int, aluno_id: int, prof: Professor, db: DB, acao: str,
         setattr(a, k, v)
     db.commit()
     registrar(
-        db, prof, acao, f"{verbo} o aluno {a.nome_completo} (RA {a.ra})", sala_id=s.id, alvo_tipo="aluno", alvo_id=a.id
+        db,
+        prof,
+        acao,
+        f"{verbo} o aluno {a.nome_completo} (RA {a.ra}){complemento}",
+        sala_id=s.id,
+        alvo_tipo="aluno",
+        alvo_id=a.id,
     )
-    return {"pausado": a.pausado, "bloqueado": a.bloqueado, "reentrada_liberada": a.reentrada_liberada}
+    return {
+        "pausado": a.pausado,
+        "bloqueado": a.bloqueado,
+        "motivo_bloqueio": a.motivo_bloqueio,
+        "reentrada_liberada": a.reentrada_liberada,
+    }
 
 
 @router.post("/salas/{sala_id}/alunos/{aluno_id}/liberar")
@@ -654,13 +683,35 @@ def liberar_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB) -> 
 
 
 @router.post("/salas/{sala_id}/alunos/{aluno_id}/bloquear")
-def bloquear_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB) -> dict:
-    return _acao_aluno(sala_id, aluno_id, prof, db, "aluno.bloquear", "Bloqueou", bloqueado=True)
+def bloquear_aluno(sala_id: int, aluno_id: int, dados: BloquearAlunoIn, prof: ProfessorAtual, db: DB) -> dict:
+    """Bloqueio manual: a justificativa é obrigatória e aparece para o aluno."""
+    motivo = f"Bloqueado por {prof.nome}: {dados.motivo}"
+    return _acao_aluno(
+        sala_id,
+        aluno_id,
+        prof,
+        db,
+        "aluno.bloquear",
+        "Bloqueou",
+        f". Justificativa: {dados.motivo}",
+        bloqueado=True,
+        motivo_bloqueio=motivo,
+    )
 
 
 @router.post("/salas/{sala_id}/alunos/{aluno_id}/desbloquear")
 def desbloquear_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB) -> dict:
-    return _acao_aluno(sala_id, aluno_id, prof, db, "aluno.desbloquear", "Desbloqueou", bloqueado=False, pausado=False)
+    return _acao_aluno(
+        sala_id,
+        aluno_id,
+        prof,
+        db,
+        "aluno.desbloquear",
+        "Desbloqueou",
+        bloqueado=False,
+        pausado=False,
+        motivo_bloqueio=None,
+    )
 
 
 @router.post("/salas/{sala_id}/alunos/{aluno_id}/encerrar")
@@ -681,6 +732,7 @@ def encerrar_prova_do_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, d
     a.finalizado_em = agora_utc()
     a.encerrado_pela_equipe = True
     a.bloqueado = False
+    a.motivo_bloqueio = None
     a.pausado = False
     db.commit()
     registrar(

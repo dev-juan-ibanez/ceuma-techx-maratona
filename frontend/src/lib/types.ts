@@ -115,6 +115,8 @@ export interface Submissao {
 export interface EstadoAntiCheat {
   pausado: boolean;
   bloqueado: boolean;
+  /** Por que foi bloqueado (justificativa da equipe ou resumo do bloqueio automático). */
+  motivo_bloqueio?: string | null;
   total_infracoes: number;
 }
 
@@ -148,6 +150,10 @@ export interface QuestaoResumo {
   total_casos: number;
   total_exemplos: number;
   rascunho: boolean;
+  /** Privada: só o dono (e seus monitores e o admin) vê. Pública: a equipe toda vê e edita. */
+  privada?: boolean;
+  /** É de quem está vendo: pode excluir e mudar a privacidade. */
+  minha?: boolean;
   professor_nome: string;
   criado_em: string;
 }
@@ -164,6 +170,8 @@ export interface Questao {
   rascunho: boolean;
   nivel: Nivel;
   temas: string[];
+  privada?: boolean;
+  minha?: boolean;
   professor_id?: number;
   professor_nome?: string;
   criado_em: string;
@@ -205,6 +213,7 @@ export interface AlunoPainel {
   faixa_preta?: boolean;
   pausado: boolean;
   bloqueado: boolean;
+  motivo_bloqueio?: string | null;
   reentrada_liberada: boolean;
   total_infracoes: number;
   resolvidas: number;

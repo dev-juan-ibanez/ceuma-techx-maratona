@@ -31,6 +31,8 @@ class Questao(Base, TimestampMixin):
     # Organização do banco: nível de dificuldade e temas (ex.: "condicionais", "laços").
     nivel: Mapped[str] = mapped_column(String(10), default="facil", server_default="facil")
     temas: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
+    # Pública (padrão): toda a equipe vê, usa nas salas e edita. Privada: só o dono (e seus monitores e o admin).
+    privada: Mapped[bool] = mapped_column(default=False, server_default=sa_false())
 
     professor: Mapped["Professor"] = relationship(back_populates="questoes")
     casos: Mapped[list["CasoTeste"]] = relationship(

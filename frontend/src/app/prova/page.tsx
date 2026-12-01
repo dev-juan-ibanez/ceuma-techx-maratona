@@ -217,6 +217,8 @@ export default function PaginaProva() {
   const router = useRouter();
   const [prova, setProva] = useState<Prova | null>(null);
   const [bloqueado, setBloqueado] = useState(false);
+  // Justificativa da equipe ou o motivo do bloqueio automático (vem do /aluno/estado).
+  const [motivoBloqueio, setMotivoBloqueio] = useState<string | null>(null);
   const [erroFatal, setErroFatal] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [iniciada, setIniciada] = useState(false);
@@ -414,6 +416,7 @@ export default function PaginaProva() {
         setInfracoes(e.total_infracoes);
         // Bloqueado só enquanto a prova vale (encerrada: mostra o resultado).
         setBloqueado(e.bloqueado && !e.finalizado && e.situacao === "em_andamento");
+        setMotivoBloqueio(e.motivo_bloqueio ?? null);
         // O professor mudou a duração: o cronômetro acompanha (e sai do "tempo esgotado" se esticou).
         if (e.fim_em !== prova.sala.fim_em) {
           setProva((p) => p && { ...p, sala: { ...p.sala, fim_em: e.fim_em } });
@@ -465,7 +468,10 @@ export default function PaginaProva() {
           keepalive: true,
         });
         setInfracoes(r.total_infracoes);
-        if (r.bloqueado) setBloqueado(true);
+        if (r.bloqueado) {
+          setMotivoBloqueio(r.motivo_bloqueio ?? null);
+          setBloqueado(true);
+        }
       } catch (err) {
         const p = provaRef.current;
         if (semRede(err) && p) {
@@ -517,11 +523,14 @@ export default function PaginaProva() {
       document.exitFullscreen().catch(() => {});
     if (!bloqueado) return;
     // Bloqueado: continua perguntando; quando o professor desbloquear, volta para a prova.
-    const t = setInterval(async () => {
+    const verificar = async () => {
       try {
         const e = await api<EstadoAluno>("aluno", "/aluno/estado");
         // Ainda bloqueado com a prova valendo: continua esperando o professor.
-        if (e.bloqueado && !e.finalizado && e.situacao === "em_andamento") return;
+        if (e.bloqueado && !e.finalizado && e.situacao === "em_andamento") {
+          setMotivoBloqueio(e.motivo_bloqueio ?? null);
+          return;
+        }
         // Desbloqueado, prova dele encerrada pelo professor ou maratona encerrada: sai daqui
         // (recarrega e mostra a prova ou a tela de resultado).
         setBloqueado(false);
@@ -530,7 +539,9 @@ export default function PaginaProva() {
       } catch {
         /* ainda bloqueado (403) ou sem rede */
       }
-    }, 5000);
+    };
+    void verificar(); // já busca a justificativa ao bloquear
+    const t = setInterval(verificar, 5000);
     return () => clearInterval(t);
   }, [bloqueado, carregar]);
 
@@ -1001,10 +1012,13 @@ export default function PaginaProva() {
   if (bloqueado) {
     return (
       <TelaCentral titulo="Prova bloqueada" cor="bg-red-950">
-        <p>
-          Você foi bloqueado nesta prova por excesso de infrações ou pelo
-          professor. Procure o professor.
-        </p>
+        <p>Você foi bloqueado nesta prova. Procure o professor ou o monitor.</p>
+        {motivoBloqueio && (
+          <div className="mx-auto mt-4 max-w-xl rounded-lg bg-red-900/60 p-3 text-left ring-1 ring-red-400/40">
+            <p className="text-xs font-semibold tracking-wide text-red-200 uppercase">Motivo</p>
+            <p className="mt-1 text-sm">{motivoBloqueio}</p>
+          </div>
+        )}
         {prova && Date.now() + offset >= new Date(prova.sala.fim_em).getTime() ? (
           <p className="mt-3 text-sm text-red-200/80">
             O tempo da maratona acabou. O último código salvo de cada questão foi enviado automaticamente.

@@ -33,6 +33,7 @@ from app.models import (
 )
 from app.models.base import agora_utc, como_utc
 from app.models.sala import ordem_do_aluno
+from app.reports import INFRACAO_PT
 from app.schemas.aluno import (
     AncoraOut,
     CredenciaisSalaIn,
@@ -59,6 +60,7 @@ from app.schemas.aluno import (
     SessaoAlunoOut,
     SubmissaoOut,
 )
+from app.services.auditoria import registrar
 from app.services.sincronizacao import processar_pacote
 from app.services.tentativas import vaga_livre
 
@@ -564,7 +566,24 @@ def limpar_pendentes_orfaos(db: DB, idade_s: int = 300) -> int:
 # ---------------------------------------------------------------- anti-cheat
 def _estado(db: DB, aluno: Aluno) -> EstadoAntiCheatOut:
     total = db.scalar(select(func.count()).select_from(Infracao).where(Infracao.aluno_id == aluno.id)) or 0
-    return EstadoAntiCheatOut(pausado=aluno.pausado, bloqueado=aluno.bloqueado, total_infracoes=total)
+    return EstadoAntiCheatOut(
+        pausado=aluno.pausado,
+        bloqueado=aluno.bloqueado,
+        motivo_bloqueio=aluno.motivo_bloqueio if aluno.bloqueado else None,
+        total_infracoes=total,
+    )
+
+
+def motivo_bloqueio_automatico(db: DB, aluno: Aluno, limite: int) -> str:
+    """Ex.: "Bloqueio automático: atingiu o limite de 3 infrações (2× Saiu da tela cheia, 1× Captura de tela)."."""
+    contagem = db.execute(
+        select(Infracao.tipo, func.count()).where(Infracao.aluno_id == aluno.id).group_by(Infracao.tipo)
+    ).all()
+    partes = ", ".join(
+        f"{n}× {INFRACAO_PT.get(tipo, str(tipo))}" for tipo, n in sorted(contagem, key=lambda t: (-t[1], str(t[0])))
+    )
+    plural = "infração" if limite == 1 else "infrações"
+    return f"Bloqueio automático: atingiu o limite de {limite} {plural} ({partes})."
 
 
 @router.post("/aluno/infracoes", response_model=EstadoAntiCheatOut)
@@ -577,9 +596,22 @@ def registrar_infracao(dados: InfracaoIn, aluno: AlunoAtual, db: DB) -> EstadoAn
     db.flush()
     estado = _estado(db, aluno)
     limite = aluno.sala.max_infracoes
-    if limite and estado.total_infracoes >= limite:
+    bloqueou_agora = bool(limite and estado.total_infracoes >= limite and not aluno.bloqueado)
+    if bloqueou_agora:
         aluno.bloqueado = True
+        aluno.motivo_bloqueio = motivo_bloqueio_automatico(db, aluno, limite)
     db.commit()
+    if bloqueou_agora:
+        registrar(
+            db,
+            None,
+            "aluno.bloquear",
+            f"Bloqueou automaticamente o aluno {aluno.nome_completo} (RA {aluno.ra}). {aluno.motivo_bloqueio}",
+            sala_id=aluno.sala_id,
+            alvo_tipo="aluno",
+            alvo_id=aluno.id,
+            nome_sem_usuario="Sistema",
+        )
     return _estado(db, aluno)
 
 

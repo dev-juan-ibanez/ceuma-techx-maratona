@@ -148,7 +148,7 @@ export default function BancoDeQuestoes() {
                   </option>
                 ))}
               </select>
-              {eu.papel !== "professor" && responsaveis.length > 1 ? (
+              {responsaveis.length > 1 ? (
                 <select
                   aria-label="Responsável"
                   value={f.responsavel}
@@ -216,6 +216,11 @@ export default function BancoDeQuestoes() {
                         Rascunho
                       </span>
                     )}
+                    {q.privada && (
+                      <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-300" title="Só o responsável vê">
+                        🔒 Privada
+                      </span>
+                    )}
                     {(q.temas ?? []).map((t) => (
                       <button
                         key={t}
@@ -231,7 +236,9 @@ export default function BancoDeQuestoes() {
                       </button>
                     ))}
                   </span>
-                  {eu.papel !== "professor" && <span className="text-xs text-slate-400">{q.professor_nome}</span>}
+                  {(eu.papel !== "professor" || q.minha === false) && (
+                    <span className="text-xs text-slate-400">{q.professor_nome}</span>
+                  )}
                   <span className="text-sm text-slate-500">
                     {q.total_casos} casos ({q.total_exemplos} visíveis) · {q.limite_tempo_ms} ms · {q.limite_memoria_mb} MB
                   </span>

@@ -5,6 +5,7 @@ import { Fragment, useState } from "react";
 
 import { useConfirmar } from "@/components/Modal";
 import EnviosDoAluno from "@/components/professor/EnviosDoAluno";
+import ModalBloquear from "@/components/professor/ModalBloquear";
 import {
   Alerta,
   Botao,
@@ -64,6 +65,7 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
     aluno: string;
   } | null>(null);
   const { confirmar, modalConfirmacao } = useConfirmar();
+  const [bloqueando, setBloqueando] = useState<AlunoPainel | null>(null);
   // Maratona encerrada: as ações sobre os alunos ficam bloqueadas (reabrir a prova libera).
   const encerrada = sala.situacao === "encerrada";
 
@@ -98,6 +100,14 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
     }
   }
 
+  async function bloquear(a: AlunoPainel, motivo: string) {
+    await api("professor", `/professor/salas/${sala.id}/alunos/${a.id}/bloquear`, { method: "POST", body: { motivo } });
+    setBloqueando(null);
+    setAcaoErro(null);
+    setAcaoOk(`${a.nome_completo} foi bloqueado. A tela dele muda em até 5 s e mostra a justificativa.`);
+    await recarregar();
+  }
+
   async function acao(alunoId: number, nome: string) {
     setAcaoErro(null);
     try {
@@ -116,7 +126,6 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
         alunos?.find((x) => x.id === alunoId)?.nome_completo ?? "Aluno";
       const msgs: Record<string, string> = {
         liberar: `${quem} foi liberado. A prova volta assim que ele clicar em "continuar" (em até 5 s, se a sala exige sua liberação).`,
-        bloquear: `${quem} foi bloqueado. A tela dele muda em até 5 s.`,
         desbloquear: `${quem} foi desbloqueado. A prova dele volta sozinha em até 5 s.`,
       };
       setAcaoOk(msgs[nome] ?? null);
@@ -232,7 +241,14 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
               </td>
               <td className={td}>
                 {a.bloqueado ? (
-                  "Bloqueado"
+                  <>
+                    <span className="font-semibold text-red-700">Bloqueado</span>
+                    {a.motivo_bloqueio && (
+                      <span className="block max-w-56 text-xs whitespace-normal text-slate-500" title={a.motivo_bloqueio}>
+                        {a.motivo_bloqueio}
+                      </span>
+                    )}
+                  </>
                 ) : a.finalizado_em ? (
                   <span
                     className="font-semibold text-emerald-700"
@@ -280,7 +296,7 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
                       className="px-2 py-1 text-xs"
                       disabled={encerrada || !!a.finalizado_em}
                       title={encerrada ? MOTIVO_ENCERRADA : a.finalizado_em ? "O aluno já finalizou a prova" : undefined}
-                      onClick={() => acao(a.id, "bloquear")}
+                      onClick={() => setBloqueando(a)}
                     >
                       Bloquear
                     </Botao>
@@ -315,6 +331,13 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
         </tbody>
       </Tabela>
       {modalConfirmacao}
+      {bloqueando && (
+        <ModalBloquear
+          nome={bloqueando.nome_completo}
+          onCancelar={() => setBloqueando(null)}
+          onConfirmar={(motivo) => bloquear(bloqueando, motivo)}
+        />
+      )}
     </div>
   );
 }

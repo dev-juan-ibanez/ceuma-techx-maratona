@@ -28,6 +28,7 @@ const VAZIA: Form = {
   rascunho: false,
   nivel: "facil",
   temas: [],
+  privada: false,
   casos: [
     { entrada: "", saida_esperada: "", eh_exemplo: true },
     { entrada: "", saida_esperada: "", eh_exemplo: false },
@@ -197,7 +198,7 @@ export default function EditorQuestao() {
                 + Nova questão
               </Link>
             )}
-            {!nova && eu.papel !== "monitor" && (
+            {!nova && eu.papel !== "monitor" && f.minha !== false && (
               <Botao type="button" variante="fantasma" className="text-red-600! hover:bg-red-50" onClick={excluir}>
                 Excluir
               </Botao>
@@ -235,8 +236,14 @@ export default function EditorQuestao() {
 
         <Cartao className="space-y-4">
           {nova && <SeletorResponsavel valor={responsavel} onChange={setResponsavel} />}
-          {!nova && f.professor_nome && eu.papel !== "professor" && (
+          {!nova && f.professor_nome && (eu.papel !== "professor" || f.minha === false) && (
             <p className="text-xs text-slate-500">Professor responsável: {f.professor_nome}</p>
+          )}
+          {!nova && f.minha === false && (
+            <Alerta tipo="info">
+              Questão pública de {f.professor_nome}: você pode editar e usar nas suas salas. Só o responsável pode
+              excluí-la ou torná-la privada.
+            </Alerta>
           )}
           <Campo rotulo="Título">
             <Entrada required maxLength={200} value={f.titulo} onChange={(e) => alterar({ ...f, titulo: e.target.value })} />
@@ -262,6 +269,25 @@ export default function EditorQuestao() {
               <span className="mt-1 block text-xs text-slate-500">Ajuda a encontrar a questão no banco (até 10).</span>
             </div>
           </div>
+          <label
+            className={`flex items-start gap-3 rounded-lg p-3 ring-1 ${f.privada ? "bg-amber-50 ring-amber-200" : "bg-slate-50 ring-slate-200"} ${f.minha === false ? "opacity-60" : "cursor-pointer"}`}
+          >
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4"
+              checked={!!f.privada}
+              disabled={f.minha === false}
+              onChange={(e) => alterar({ ...f, privada: e.target.checked })}
+            />
+            <span className="text-sm">
+              <span className="font-medium">🔒 Questão privada</span>
+              <span className="block text-xs text-slate-500">
+                {f.privada
+                  ? "Só você (e seus monitores e o admin) vê e usa esta questão."
+                  : "Pública: todos os professores e monitores veem, usam nas salas e podem modificá-la. Marque para deixá-la só sua."}
+              </span>
+            </span>
+          </label>
           <div>
             <div className="mb-1 flex items-center justify-between">
               <span className="text-sm font-medium text-slate-700">Descrição (Markdown)</span>
