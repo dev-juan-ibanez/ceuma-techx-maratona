@@ -96,7 +96,7 @@ Regras garantidas no banco:
 - Demo (com `SEED_DEMO=true`): `admin@demo.local`, `prof@demo.local` e `monitor@demo.local` (vinculado ao professor demo), todos com a senha `troque-esta-senha`.
 
 **Aluno**
-- Entra com **código + senha** da sala (ambos com 6 caracteres) e se cadastra: nome, **RA (exatamente 6 números)**, período, faixa e curso. **Faixa:** escolhe exatamente uma entre branca, amarela e azul; quem também é faixa preta marca "Também sou faixa preta" (aparece como "Azul + Preta" no painel e nos relatórios). O curso é escolhido numa lista que o professor define por sala; o padrão é ADS, Engenharia de Software e Engenharia da Computação.
+- Entra com **código + senha** da sala (ambos com 6 caracteres) e se cadastra: nome, **RA (exatamente 6 números)**, período (1º ao 10º, numa lista), faixa e curso. **Faixa:** escolhe exatamente uma entre branca, amarela e azul; quem também é faixa preta marca "Também sou faixa preta" (aparece como "Azul + Preta" no painel e nos relatórios). O curso é escolhido numa lista que o professor define por sala; o padrão é ADS, Engenharia de Software e Engenharia da Computação.
 - **Maratona agendada:** antes do horário, o aluno vê o dia e a hora em que a entrada abre (30 min antes do início). Na sala de espera há uma contagem regressiva, e a prova abre sozinha.
 - **Tour guiado** só na primeira entrada (14 passos, destacando cada parte da tela). Pode ser revisto pelo botão **?**. Quem **recarrega a página**, volta de uma **infração** ou de um **bloqueio** não vê de novo boas-vindas, regras nem tutorial: só o botão "Continuar prova em tela cheia" (o navegador exige um clique para voltar à tela cheia). A questão 1 é de aquecimento e explica o sistema no próprio enunciado.
 - **Questões embaralhadas** (opção da sala, ligada por padrão nas salas novas): a 1ª, de aquecimento, é sempre a primeira; as demais aparecem numa ordem diferente para cada aluno, sempre a mesma para ele (recarregar ou trocar de computador não muda). A opção não pode ser trocada depois que alunos entraram. O aluno vê 1, 2, 3… na ordem dele; o professor, o placar e os relatórios usam a numeração da sala.
@@ -147,7 +147,7 @@ Regras garantidas no banco:
 **Anti-cheat** ([useAntiCheat.ts](frontend/src/components/aluno/useAntiCheat.ts))
 - Pausa a prova e registra a infração quando o aluno: troca de aba (Visibility API), sai da tela cheia (Fullscreen API), muda de janela, tenta abrir o DevTools (F12, Ctrl+Shift+I…), **tira print da tela** ou **cola código vindo de fora da prova**.
 - **Colar:** copiar e colar **dentro da prova** é livre, inclusive levar o próprio código de uma questão para outra. Só conta como infração colar um trecho (40+ caracteres) que não foi copiado na própria prova.
-- **Captura de tela:** detecta a tecla Print Screen, o Win+Shift+S (Ferramenta de Captura do Windows) e, no Mac, o Cmd+Shift+3/4/5 (como o sistema "engole" o número, o registro sai como "provável"). Ao detectar, tenta trocar a imagem da área de transferência por um aviso.
+- **Captura de tela:** detecta a tecla Print Screen, o Win+Shift+S (Ferramenta de Captura do Windows) e, no Mac, o Cmd+Shift+3/4/5. O sistema "engole" o número e, com a mira ou a barra de captura na tela, nem o soltar das teclas chega à página; por isso conta como captura: Cmd+Shift soltos sem outra tecla, segurados por mais de 1,2 s, a janela perdendo o foco com eles apertados ou soltos fora da página. Cmd+Shift+Z e outros atalhos do editor não contam. O registro sai como "provável". Ao detectar, tenta trocar a imagem da área de transferência por um aviso.
 - Também bloqueia o menu de contexto e avisa antes de sair da página.
 - Configurável por sala:
   - bloqueio automático após N infrações;
@@ -156,6 +156,7 @@ Regras garantidas no banco:
 
 **Professor**
 - **Nível e temas** em cada questão: fácil, médio ou difícil, e até 10 temas (ex.: "laços", "condicionais"), digitados como etiquetas, com sugestões dos temas já usados. As de demonstração já vêm classificadas.
+- **Questões públicas ou privadas:** por padrão a questão é **pública**: todos os professores e monitores a veem, usam nas salas e podem modificá-la (a auditoria registra quem editou a questão de outro). Marcando **🔒 Questão privada**, só o responsável (e seus monitores e o admin) a vê. Excluir e mudar a privacidade continuam só com o responsável. Uma questão que já está numa sala continua lá mesmo que o dono a torne privada depois.
 - **Banco de questões** com busca (título ou tema), filtros por nível, tema, situação (publicadas ou rascunhos) e responsável, ordenação (criação, título, nível), **Limpar filtros** e paginação (15 por página; só aparece quando há mais de uma página). Clicar num tema da lista filtra por ele.
 - **Usuários** (admin): busca por nome ou e-mail, filtros por papel e situação, ordenação, Limpar filtros, paginação e exclusão em massa (só de quem não é dono de salas ou questões).
 - Banco de questões com Markdown, testes abertos (exemplos) e fechados (ocultos), limites, e botão **"validar com solução de referência"**, que roda no mesmo sandbox dos alunos.
@@ -177,6 +178,7 @@ Regras garantidas no banco:
   - sem limite definido, toda infração (sair da tela cheia, trocar de aba etc.) **conta e fica registrada**, mas o aluno sempre volta sozinho para a tela cheia e continua; nada trava;
   - com **máximo de infrações** definido na sala, ao atingir o limite o aluno é **bloqueado**. O professor ou o monitor decide: **desbloquear** (ele continua) ou **encerrar a prova dele** (envia o que ele fez). Se ninguém fizer nada, ele fica bloqueado até o fim, e no fim do tempo a prova é fechada e o último código salvo é enviado automaticamente, como para todos;
   - a opção "Só o professor despausa" faz cada pausa depender do professor (útil em provas mais rígidas);
+  - **justificativa do bloqueio:** bloquear pelo painel exige uma justificativa (com sugestões prontas, como "Usando o celular durante a prova"). No bloqueio automático, o próprio sistema escreve o motivo, por exemplo "Bloqueio automático: atingiu o limite de 3 infrações (2× Captura de tela, 1× Saiu da tela cheia)". O motivo aparece na tela do aluno, no painel e na auditoria (o automático com o autor "Sistema");
   - o aluno bloqueado não vê enunciados nem envia, mas continua sabendo da situação: se o professor desbloquear, encerrar a prova dele ou encerrar a maratona, a tela dele muda sozinha em até 5 s.
 - Placar estilo ICPC (20 min de penalidade por erro; Compilation Error não penaliza), lista de envios com o código e o stderr, lista de infrações.
 - **Envios de um aluno pelo placar:** clicar numa célula (ou no nome) abre uma janela com as questões à esquerda (resolvida, erros ou sem envio) e, à direita, cada tentativa da questão escolhida em ordem: status, testes aprovados, momento da prova, tempo de execução, origem, código com números de linha e o erro.
@@ -355,7 +357,7 @@ O que o sistema **não** faz (ou faz com ressalvas) hoje. Tudo aqui foi medido o
 ### Anti-cheat
 - É **dissuasório**, não uma garantia: tudo o que roda no navegador pode ser burlado por quem controla a máquina.
 - **Não detecta** celular (inclusive foto da tela), um segundo computador, cola em papel nem ferramentas fora do navegador. O DevTools só é barrado pelos atalhos de teclado.
-- **Captura de tela:** programas de captura acionados pelo mouse, por outros atalhos configurados pelo usuário ou por outro computador não são vistos. No Mac, apertar e soltar Cmd+Shift sem outra tecla é registrado como "provável captura". Alguns Windows abrem a Ferramenta de Captura com a tecla Print Screen; nesse caso também conta.
+- **Captura de tela:** programas de captura acionados pelo mouse, por outros atalhos configurados pelo usuário ou por outro computador não são vistos. No Mac a detecção é por sinais (ver Anti-cheat): quem segurar Cmd+Shift por mais de 1,2 s sem apertar outra tecla também leva a infração. Nenhum navegador consegue impedir o print do sistema: ele só é detectado e registrado. Alguns Windows abrem a Ferramenta de Captura com a tecla Print Screen; nesse caso também conta.
 - **Colagem:** quem **digita** um código decorado ou lido no celular não é detectado; só colagens.
 - Navegadores sem Fullscreen API (como o Safari do iPhone) fazem a prova sem tela cheia; as trocas de aba continuam sendo registradas.
 - No modo normal, quem decide quando a prova volta é o navegador, depois de uma infração. Para que só o professor despause, ative **"Só o professor despausa"** na sala.
