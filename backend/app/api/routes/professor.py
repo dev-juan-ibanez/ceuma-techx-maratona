@@ -38,6 +38,7 @@ from app.reports import gerar_csv_infracoes, gerar_csv_notas, gerar_csv_submisso
 from app.schemas.aluno import RelatorioSincronizacaoOut
 from app.schemas.professor import (
     AlunoPainelOut,
+    CasoTestadoOut,
     CasoTesteOut,
     DefinirQuestoesIn,
     InfracaoOut,
@@ -261,20 +262,40 @@ def testar_solucao(
     """Roda a solução de referência do professor em todos os casos (valida o gabarito)."""
     q = _questao_do_prof(db, prof, questao_id)
     casos = [(c.entrada, c.saida_esperada) for c in q.casos]
+    exemplos = [c.eh_exemplo for c in q.casos]
     if not casos:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Adicione e salve casos de teste antes de testar")
     tempo, mem = q.limite_tempo_ms, q.limite_memoria_mb
     db.rollback()
     try:
-        r = judge.avaliar(dados.codigo, casos, tempo, mem)
+        # Roda TODOS os casos (o "Enviar" do aluno para no primeiro erro; aqui o professor quer ver
+        # exatamente quais casos do gabarito não batem).
+        resultados = judge.executar(dados.codigo, casos, tempo, mem)
     except SandboxError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Juiz indisponível") from exc
+    corta = lambda t, n=2000: (t or "")[:n]  # noqa: E731
+    por_caso = [
+        CasoTestadoOut(
+            numero=i + 1,
+            exemplo=exemplos[i],
+            status=r.status or StatusSubmissao.RUNTIME_ERROR,
+            entrada=corta(r.entrada),
+            esperada=corta(r.saida_esperada),
+            obtida=corta(r.stdout),
+            tempo_ms=r.tempo_ms,
+            stderr=corta(r.stderr, 4000) or None,
+        )
+        for i, r in enumerate(resultados)
+    ]
+    aprovados = sum(1 for c in por_caso if c.status is StatusSubmissao.ACCEPTED)
+    primeiro_erro = next((c for c in por_caso if c.status is not StatusSubmissao.ACCEPTED), None)
     return TestarSolucaoOut(
-        status=r.status,
-        casos_aprovados=r.casos_aprovados,
-        casos_total=r.casos_total,
-        tempo_max_ms=r.tempo_max_ms,
-        stderr=r.stderr_completo,
+        status=primeiro_erro.status if primeiro_erro else StatusSubmissao.ACCEPTED,
+        casos_aprovados=aprovados,
+        casos_total=len(casos),
+        tempo_max_ms=max((c.tempo_ms for c in por_caso), default=0),
+        stderr=primeiro_erro.stderr if primeiro_erro else None,
+        casos=por_caso,
     )
 
 

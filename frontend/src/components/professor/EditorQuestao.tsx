@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 
@@ -11,7 +12,7 @@ import CampoTemas from "@/components/professor/CampoTemas";
 import SeletorResponsavel, { responsavelPadrao } from "@/components/professor/SeletorResponsavel";
 import { api, ApiError } from "@/lib/api";
 import { useEquipe } from "@/lib/equipe";
-import { NIVEIS, NIVEL } from "@/lib/format";
+import { NIVEIS, NIVEL, STATUS } from "@/lib/format";
 import type { CasoTeste, Nivel, Questao, QuestaoResumo, Status } from "@/lib/types";
 import { useDados } from "@/lib/useDados";
 
@@ -33,12 +34,18 @@ const VAZIA: Form = {
   ],
 };
 
+/** Formulário limpo (cópia nova: o objeto VAZIA nunca é alterado). */
+const formVazio = (): Form => structuredClone(VAZIA);
+
+// Questão acabou de ser criada: a página dela mostra "Questão criada" com o botão de criar outra.
+let recemCriada: number | null = null;
+
 export default function EditorQuestao() {
   const { id } = useParams<{ id: string }>();
   const nova = id === "nova";
   const router = useRouter();
   const { dados: existente, erro: erroCarga } = useDados<Questao>(nova || !id ? null : `/professor/questoes/${id}`); // sem id: página escondida pelo Next
-  const [f, setF] = useState<Form | null>(nova ? VAZIA : null);
+  const [f, setF] = useState<Form | null>(nova ? formVazio() : null);
   const [erro, setErro] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
@@ -82,6 +89,24 @@ export default function EditorQuestao() {
     };
   }, [sujo, confirmar, router]);
 
+  // "Nova questão": o Next guarda páginas já visitadas na memória e o formulário voltaria com os
+  // campos da questão anterior. Cada vez que a página aparece, recomeça limpo.
+  useEffect(() => {
+    if (!nova) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- página reaparecendo: formulário limpo
+    setF(formVazio());
+    setErro(null);
+    setOk(null);
+    setSujo(false);
+  }, [nova]);
+
+  useEffect(() => {
+    if (nova || recemCriada === null || recemCriada !== Number(id)) return;
+    recemCriada = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- aviso único logo após criar
+    setOk("Questão criada.");
+  }, [nova, id]);
+
   useEffect(() => {
     // Preenche o formulário quando a questão existente chega do servidor.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -114,7 +139,10 @@ export default function EditorQuestao() {
         ? await api<Questao>("professor", "/professor/questoes", { body: corpo })
         : await api<Questao>("professor", `/professor/questoes/${id}`, { method: "PUT", body: corpo });
       setSujo(false);
-      if (nova) router.replace(`/professor/questoes/${q.id}`);
+      if (nova) {
+        recemCriada = q.id;
+        router.replace(`/professor/questoes/${q.id}`);
+      }
       else {
         setF(q);
         setOk(rascunho ? "Rascunho salvo. Publique quando estiver pronta para usar numa sala." : "Questão publicada e salva.");
@@ -161,6 +189,14 @@ export default function EditorQuestao() {
             {!nova && f.rascunho && <SeloRascunho />}
           </h1>
           <div className="flex gap-2">
+            {!nova && (
+              <Link
+                href="/professor/questoes/nova"
+                className="rounded-md px-3 py-2 text-sm font-semibold text-sky-700 ring-1 ring-sky-200 hover:bg-sky-50"
+              >
+                + Nova questão
+              </Link>
+            )}
             {!nova && eu.papel !== "monitor" && (
               <Botao type="button" variante="fantasma" className="text-red-600! hover:bg-red-50" onClick={excluir}>
                 Excluir
@@ -181,7 +217,18 @@ export default function EditorQuestao() {
           </div>
         </div>
         {erro && <Alerta>{erro}</Alerta>}
-        {ok && <Alerta tipo="sucesso">{ok}</Alerta>}
+        {ok && (
+          <Alerta tipo="sucesso">
+            <span className="flex flex-wrap items-center gap-3">
+              {ok}
+              {!nova && (
+                <Link href="/professor/questoes/nova" className="font-semibold text-emerald-900 underline">
+                  Criar nova questão
+                </Link>
+              )}
+            </span>
+          </Alerta>
+        )}
         {!nova && f.rascunho && !ok && (
           <Alerta tipo="info">Esta questão é um rascunho: pode ficar incompleta, mas só entra numa sala depois de publicada.</Alerta>
         )}
@@ -318,7 +365,14 @@ export default function EditorQuestao() {
 
 function TestarSolucao({ questaoId }: { questaoId: number }) {
   const [codigo, setCodigo] = useState("# Solução de referência\n");
-  const [r, setR] = useState<{ status: Status; casos_aprovados: number; casos_total: number; tempo_max_ms: number; stderr: string | null } | null>(null);
+  const [r, setR] = useState<{
+    status: Status;
+    casos_aprovados: number;
+    casos_total: number;
+    tempo_max_ms: number;
+    stderr: string | null;
+    casos?: CasoTestado[];
+  } | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [rodando, setRodando] = useState(false);
 
@@ -358,9 +412,83 @@ function TestarSolucao({ questaoId }: { questaoId: number }) {
         )}
       </div>
       {erro && <Alerta>{erro}</Alerta>}
-      {r?.stderr && <pre className="max-h-48 overflow-auto rounded bg-red-950 p-3 font-mono text-xs text-red-200">{r.stderr}</pre>}
+      {r?.casos && r.casos.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1.5" aria-label="Resultado por caso">
+            {r.casos.map((c) => (
+              <span
+                key={c.numero}
+                title={`Caso ${c.numero}${c.exemplo ? " (exemplo)" : " (oculto)"}: ${STATUS[c.status].rotulo}`}
+                className={`rounded px-2 py-0.5 font-mono text-xs font-semibold ${
+                  c.status === "accepted" ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-800"
+                }`}
+              >
+                {c.status === "accepted" ? "✓" : "✗"} {c.numero}
+              </span>
+            ))}
+          </div>
+          {r.casos
+            .filter((c) => c.status !== "accepted")
+            .map((c) => (
+              <div key={c.numero} className="rounded-lg border border-red-200">
+                <div className="flex flex-wrap items-center gap-2 border-b border-red-100 bg-red-50 px-3 py-2 text-sm">
+                  <strong>Caso {c.numero}</strong>
+                  <span className="text-slate-500">({c.exemplo ? "exemplo" : "oculto"})</span>
+                  <SeloStatus status={c.status} />
+                  {dica(c) && <span className="text-red-800">{dica(c)}</span>}
+                </div>
+                <div className="grid gap-px bg-slate-200 text-xs sm:grid-cols-3">
+                  {(
+                    [
+                      ["Entrada", c.entrada],
+                      ["Saída esperada (cadastrada)", c.esperada],
+                      ["Saída da sua solução", c.obtida],
+                    ] as const
+                  ).map(([rotulo, texto]) => (
+                    <div key={rotulo} className="bg-white p-2">
+                      <div className="mb-1 font-semibold text-slate-500">{rotulo}</div>
+                      <pre className="max-h-40 overflow-auto font-mono whitespace-pre-wrap">{texto || "(vazio)"}</pre>
+                    </div>
+                  ))}
+                </div>
+                {c.stderr && (
+                  <pre className="max-h-40 overflow-auto border-t border-red-100 bg-red-950 p-3 font-mono text-xs text-red-200">
+                    {c.stderr}
+                  </pre>
+                )}
+              </div>
+            ))}
+          {r.casos_aprovados < r.casos_total && (
+            <p className="text-xs text-slate-500">
+              Se a sua solução está certa, o erro está no caso cadastrado: corrija a entrada ou a saída esperada acima, salve e
+              teste de novo.
+            </p>
+          )}
+        </div>
+      )}
     </Cartao>
   );
+}
+
+interface CasoTestado {
+  numero: number;
+  exemplo: boolean;
+  status: Status;
+  entrada: string;
+  esperada: string;
+  obtida: string;
+  tempo_ms: number;
+  stderr: string | null;
+}
+
+/** Dica para os erros mais comuns ao cadastrar a saída esperada. */
+function dica(c: CasoTestado): string | null {
+  if (c.status !== "wrong_answer" && c.status !== "presentation_error") return null;
+  const a = c.obtida.trim();
+  const b = c.esperada.trim();
+  if (a.toLowerCase() === b.toLowerCase()) return "Difere só em maiúsculas/minúsculas.";
+  if (a.replace(/\s+/g, "") === b.replace(/\s+/g, "")) return "Difere só em espaços ou quebras de linha.";
+  return null;
 }
 
 const SeloRascunho = () => (

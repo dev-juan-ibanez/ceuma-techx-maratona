@@ -752,3 +752,27 @@ def test_questao_com_nivel_e_temas(client):
     assert client.post("/api/professor/questoes", json={**QUESTAO, "temas": ["x" * 41]}, headers=h).status_code == 422
     # sem informar: fácil e sem temas
     assert client.post("/api/professor/questoes", json=QUESTAO, headers=h).json()["nivel"] == "facil"
+
+
+def test_testar_solucao_mostra_cada_caso(client):
+    h = login(client, "p1@x.com", "senha-p1-segura")
+    q = client.post(
+        "/api/professor/questoes",
+        json={
+            **QUESTAO,
+            "casos": [
+                {"entrada": "1 2", "saida_esperada": "SOMA = 3", "eh_exemplo": True},
+                {"entrada": "5 5", "saida_esperada": "SOMA = 10", "eh_exemplo": False},
+                {"entrada": "0 0", "saida_esperada": "SOMA = 7", "eh_exemplo": False},  # gabarito errado
+                {"entrada": "2 2", "saida_esperada": "SOMA = 4", "eh_exemplo": False},
+            ],
+        },
+        headers=h,
+    ).json()
+    r = client.post(f"/api/professor/questoes/{q['id']}/testar", json={"codigo": "CORRETO"}, headers=h).json()
+    # não para no primeiro erro: 3 de 4 passam e o caso 3 aparece com o que veio e o que se esperava
+    assert r["casos_aprovados"] == 3 and r["casos_total"] == 4 and r["status"] == "wrong_answer"
+    errado = [c for c in r["casos"] if c["status"] != "accepted"]
+    assert len(errado) == 1 and errado[0]["numero"] == 3 and not errado[0]["exemplo"]
+    assert errado[0]["entrada"].strip() == "0 0" and errado[0]["esperada"].strip() == "SOMA = 7"
+    assert errado[0]["obtida"].strip() == "SOMA = 0"

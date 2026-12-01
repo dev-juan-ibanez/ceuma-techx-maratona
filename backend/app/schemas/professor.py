@@ -102,12 +102,26 @@ class TestarSolucaoIn(BaseModel):
     codigo: str = Field(min_length=1, max_length=64 * 1024)
 
 
+class CasoTestadoOut(BaseModel):
+    """Resultado de um caso na validação do gabarito (só o professor vê; inclui os ocultos)."""
+
+    numero: int
+    exemplo: bool
+    status: StatusSubmissao
+    entrada: str
+    esperada: str
+    obtida: str
+    tempo_ms: int
+    stderr: str | None
+
+
 class TestarSolucaoOut(BaseModel):
     status: StatusSubmissao
     casos_aprovados: int
     casos_total: int
     tempo_max_ms: int
     stderr: str | None
+    casos: list[CasoTestadoOut] = []  # todos os casos (não para no primeiro erro)
 
 
 # ------------------------------------------------------------------ salas
