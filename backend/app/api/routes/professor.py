@@ -1,0 +1,857 @@
+"""Rotas do professor: banco de questões, salas, acompanhamento ao vivo, placar e relatórios.
+
+Todas exigem JWT de professor, e todo recurso é filtrado por `professor_id`: um professor
+nunca enxerga nem altera questões/salas de outro (proteção contra IDOR).
+"""
+
+from datetime import datetime, timedelta
+
+from fastapi import APIRouter, HTTPException, Response, status
+from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
+
+from app.api.deps import DB, Judge, ProfessorAtual
+from app.api.routes.aluno import relatorio_out
+from app.core.nota import calcular_nota
+from app.core.offline import PacoteInvalido
+from app.core.permissoes import dono_para_criar, exigir_pode_excluir, filtro_dono
+from app.core.security import gerar_codigo_sala, hash_token
+from app.judge import SandboxError
+from app.models import (
+    Aluno,
+    CasoTeste,
+    Infracao,
+    OrigemEnvio,
+    Papel,
+    Professor,
+    Questao,
+    RascunhoCodigo,
+    Sala,
+    SalaQuestao,
+    SituacaoSala,
+    StatusSubmissao,
+    Submissao,
+)
+from app.models.base import agora_utc, como_utc
+from app.reports import gerar_csv_infracoes, gerar_csv_notas, gerar_csv_submissoes, gerar_pdf, montar_placar
+from app.schemas.aluno import RelatorioSincronizacaoOut
+from app.schemas.professor import (
+    AlunoPainelOut,
+    CasoTesteOut,
+    DefinirQuestoesIn,
+    InfracaoOut,
+    PlacarLinhaOut,
+    QuestaoIn,
+    QuestaoOut,
+    QuestaoResumoOut,
+    SalaIn,
+    SalaOut,
+    SalaPatch,
+    SalaQuestaoOut,
+    SubmissaoProfOut,
+    TestarSolucaoIn,
+    TestarSolucaoOut,
+)
+from app.services.auditoria import registrar
+from app.services.envio_final import enviar_do_aluno
+from app.services.sincronizacao import processar_pacote
+
+router = APIRouter(prefix="/api/professor", tags=["professor"])
+
+
+# ================================================================== helpers
+def _questao_do_prof(db: DB, prof: Professor, questao_id: int) -> Questao:
+    q = db.scalar(
+        select(Questao)
+        .where(Questao.id == questao_id, filtro_dono(Questao.professor_id, prof))
+        .options(selectinload(Questao.casos))
+    )
+    if q is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Questão não encontrada")
+    return q
+
+
+def _sala_do_prof(db: DB, prof: Professor, sala_id: int) -> Sala:
+    s = db.scalar(
+        select(Sala)
+        .where(Sala.id == sala_id, filtro_dono(Sala.professor_id, prof))
+        .options(selectinload(Sala.questoes).selectinload(SalaQuestao.questao))
+    )
+    if s is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Sala não encontrada")
+    return s
+
+
+def _exigir_sala_nao_encerrada(s: Sala) -> None:
+    """Depois que a maratona acaba, as ações sobre os alunos ficam bloqueadas (reabrir libera de novo)."""
+    if s.situacao() is SituacaoSala.ENCERRADA:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "A maratona já foi encerrada: as ações sobre os alunos estão bloqueadas"
+        )
+
+
+def _aluno_da_sala(db: DB, sala: Sala, aluno_id: int) -> Aluno:
+    a = db.scalar(select(Aluno).where(Aluno.id == aluno_id, Aluno.sala_id == sala.id))
+    if a is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Aluno não encontrado nesta sala")
+    return a
+
+
+def _questao_out(q: Questao) -> QuestaoOut:
+    return QuestaoOut(
+        id=q.id,
+        titulo=q.titulo,
+        descricao=q.descricao,
+        formato_entrada=q.formato_entrada,
+        formato_saida=q.formato_saida,
+        limite_tempo_ms=q.limite_tempo_ms,
+        limite_memoria_mb=q.limite_memoria_mb,
+        rascunho=q.rascunho,
+        professor_id=q.professor_id,
+        professor_nome=q.professor.nome,
+        criado_em=como_utc(q.criado_em),
+        nivel=q.nivel,
+        temas=q.temas or [],
+        casos=[
+            CasoTesteOut(
+                id=c.id, ordem=c.ordem, entrada=c.entrada, saida_esperada=c.saida_esperada, eh_exemplo=c.eh_exemplo
+            )
+            for c in q.casos
+        ],
+    )
+
+
+def _sala_out(db: DB, s: Sala) -> SalaOut:
+    total = db.scalar(select(func.count()).select_from(Aluno).where(Aluno.sala_id == s.id)) or 0
+    return SalaOut(
+        id=s.id,
+        codigo=s.codigo,
+        senha=s.senha,
+        nome=s.nome,
+        inicio_em=como_utc(s.inicio_em),
+        abre_em=s.abre_em,
+        fim_em=s.fim_em,
+        duracao_minutos=s.duracao_minutos,
+        ativa=s.ativa,
+        situacao=s.situacao(),
+        max_tentativas=s.max_tentativas,
+        max_infracoes=s.max_infracoes,
+        exigir_liberacao_professor=s.exigir_liberacao_professor,
+        embaralhar_questoes=s.embaralhar_questoes,
+        primeira_aquecimento=s.primeira_aquecimento,
+        encerrada_em=como_utc(s.encerrada_em) if s.encerrada_em else None,
+        cursos=s.cursos,
+        rascunho=s.rascunho,
+        professor_id=s.professor_id,
+        professor_nome=s.professor.nome,
+        criado_em=como_utc(s.criado_em) if s.criado_em else None,
+        total_alunos=total,
+        questoes=[
+            SalaQuestaoOut(questao_id=sq.questao_id, numero=sq.numero, titulo=sq.questao.titulo) for sq in s.questoes
+        ],
+    )
+
+
+def _ts(dt: datetime | None) -> datetime | None:
+    return como_utc(dt) if dt else None
+
+
+# ================================================================== questões
+@router.get("/questoes", response_model=list[QuestaoResumoOut])
+def listar_questoes(prof: ProfessorAtual, db: DB) -> list[QuestaoResumoOut]:
+    qs = db.scalars(
+        select(Questao)
+        .where(filtro_dono(Questao.professor_id, prof))
+        .order_by(Questao.id.desc())
+        .options(selectinload(Questao.casos))
+    )
+    return [
+        QuestaoResumoOut(
+            id=q.id,
+            titulo=q.titulo,
+            limite_tempo_ms=q.limite_tempo_ms,
+            limite_memoria_mb=q.limite_memoria_mb,
+            total_casos=len(q.casos),
+            total_exemplos=sum(1 for c in q.casos if c.eh_exemplo),
+            rascunho=q.rascunho,
+            professor_nome=q.professor.nome,
+            criado_em=como_utc(q.criado_em),
+            nivel=q.nivel,
+            temas=q.temas or [],
+        )
+        for q in qs
+    ]
+
+
+def _aplicar_questao(q: Questao, dados: QuestaoIn) -> None:
+    q.titulo = dados.titulo
+    q.descricao = dados.descricao
+    q.formato_entrada = dados.formato_entrada
+    q.formato_saida = dados.formato_saida
+    q.limite_tempo_ms = dados.limite_tempo_ms
+    q.limite_memoria_mb = dados.limite_memoria_mb
+    q.rascunho = dados.rascunho
+    q.nivel = dados.nivel
+    q.temas = list(dados.temas)
+    q.casos = [
+        CasoTeste(entrada=c.entrada, saida_esperada=c.saida_esperada, eh_exemplo=c.eh_exemplo, ordem=i)
+        for i, c in enumerate(dados.casos)
+    ]
+
+
+@router.post("/questoes", response_model=QuestaoOut, status_code=status.HTTP_201_CREATED)
+def criar_questao(dados: QuestaoIn, prof: ProfessorAtual, db: DB) -> QuestaoOut:
+    q = Questao(professor_id=dono_para_criar(db, prof, dados.professor_id))
+    _aplicar_questao(q, dados)
+    db.add(q)
+    db.commit()
+    registrar(
+        db,
+        prof,
+        "questao.criar",
+        f'Criou a questão "{q.titulo}"' + (" (rascunho)" if q.rascunho else ""),
+        alvo_tipo="questao",
+        alvo_id=q.id,
+    )
+    return _questao_out(q)
+
+
+@router.get("/questoes/{questao_id}", response_model=QuestaoOut)
+def obter_questao(questao_id: int, prof: ProfessorAtual, db: DB) -> QuestaoOut:
+    return _questao_out(_questao_do_prof(db, prof, questao_id))
+
+
+@router.put("/questoes/{questao_id}", response_model=QuestaoOut)
+def atualizar_questao(questao_id: int, dados: QuestaoIn, prof: ProfessorAtual, db: DB) -> QuestaoOut:
+    q = _questao_do_prof(db, prof, questao_id)
+    if dados.rascunho and not q.rascunho:
+        em_uso = db.scalar(select(func.count()).select_from(SalaQuestao).where(SalaQuestao.questao_id == q.id))
+        if em_uso:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Esta questão está numa sala: não pode voltar a ser rascunho")
+    era_rascunho = q.rascunho
+    _aplicar_questao(q, dados)
+    db.commit()
+    acao, verbo = ("questao.publicar", "Publicou") if era_rascunho and not q.rascunho else ("questao.editar", "Editou")
+    registrar(db, prof, acao, f'{verbo} a questão "{q.titulo}"', alvo_tipo="questao", alvo_id=q.id)
+    return _questao_out(q)
+
+
+@router.delete("/questoes/{questao_id}", status_code=status.HTTP_204_NO_CONTENT)
+def excluir_questao(questao_id: int, prof: ProfessorAtual, db: DB) -> Response:
+    exigir_pode_excluir(prof)
+    q = _questao_do_prof(db, prof, questao_id)
+    em_uso = db.scalar(select(func.count()).select_from(SalaQuestao).where(SalaQuestao.questao_id == q.id))
+    com_envios = db.scalar(select(func.count()).select_from(Submissao).where(Submissao.questao_id == q.id))
+    if em_uso or com_envios:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Questão em uso por uma sala ou com envios; não pode ser excluída"
+        )
+    titulo, qid = q.titulo, q.id
+    db.delete(q)
+    db.commit()
+    registrar(db, prof, "questao.excluir", f'Excluiu a questão "{titulo}"', alvo_tipo="questao", alvo_id=qid)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/questoes/{questao_id}/testar", response_model=TestarSolucaoOut)
+def testar_solucao(
+    questao_id: int, dados: TestarSolucaoIn, prof: ProfessorAtual, db: DB, judge: Judge
+) -> TestarSolucaoOut:
+    """Roda a solução de referência do professor em todos os casos (valida o gabarito)."""
+    q = _questao_do_prof(db, prof, questao_id)
+    casos = [(c.entrada, c.saida_esperada) for c in q.casos]
+    if not casos:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Adicione e salve casos de teste antes de testar")
+    tempo, mem = q.limite_tempo_ms, q.limite_memoria_mb
+    db.rollback()
+    try:
+        r = judge.avaliar(dados.codigo, casos, tempo, mem)
+    except SandboxError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Juiz indisponível") from exc
+    return TestarSolucaoOut(
+        status=r.status,
+        casos_aprovados=r.casos_aprovados,
+        casos_total=r.casos_total,
+        tempo_max_ms=r.tempo_max_ms,
+        stderr=r.stderr_completo,
+    )
+
+
+# ================================================================== salas
+@router.get("/salas", response_model=list[SalaOut])
+def listar_salas(prof: ProfessorAtual, db: DB) -> list[SalaOut]:
+    salas = db.scalars(
+        select(Sala)
+        .where(filtro_dono(Sala.professor_id, prof))
+        .order_by(Sala.inicio_em.desc())
+        .options(selectinload(Sala.questoes).selectinload(SalaQuestao.questao))
+    )
+    return [_sala_out(db, s) for s in salas]
+
+
+@router.post("/salas", response_model=SalaOut, status_code=status.HTTP_201_CREATED)
+def criar_sala(dados: SalaIn, prof: ProfessorAtual, db: DB) -> SalaOut:
+    dono = dono_para_criar(db, prof, dados.professor_id)
+    if len(set(dados.questao_ids)) != len(dados.questao_ids):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Questão repetida na prova")
+    _validar_questoes_para_sala(db, prof, dados.questao_ids)
+    for _ in range(10):  # colisão é raríssima (31^6 códigos), mas tratada
+        sala = Sala(
+            professor_id=dono,
+            codigo=gerar_codigo_sala(),
+            senha=gerar_codigo_sala(),
+            **dados.model_dump(exclude={"professor_id", "questao_ids"}),
+            questoes=[SalaQuestao(questao_id=qid, ordem=i) for i, qid in enumerate(dados.questao_ids)],
+        )
+        db.add(sala)
+        try:
+            db.commit()
+            registrar(
+                db,
+                prof,
+                "sala.criar",
+                f'Criou a sala "{sala.nome}" ({sala.codigo})'
+                + (f" com {len(dados.questao_ids)} questão(ões)" if dados.questao_ids else "")
+                + (" como rascunho" if sala.rascunho else ""),
+                sala_id=sala.id,
+            )
+            return _sala_out(db, _sala_do_prof(db, prof, sala.id))
+        except IntegrityError:
+            db.rollback()
+    raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Não foi possível gerar um código único")
+
+
+@router.get("/salas/{sala_id}", response_model=SalaOut)
+def obter_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> SalaOut:
+    return _sala_out(db, _sala_do_prof(db, prof, sala_id))
+
+
+@router.patch("/salas/{sala_id}", response_model=SalaOut)
+def atualizar_sala(sala_id: int, dados: SalaPatch, prof: ProfessorAtual, db: DB) -> SalaOut:
+    s = _sala_do_prof(db, prof, sala_id)
+    campos = dados.model_dump(exclude_unset=True)
+    if campos.get("rascunho") is True and not s.rascunho:
+        if db.scalar(select(func.count()).select_from(Aluno).where(Aluno.sala_id == s.id)):
+            raise HTTPException(status.HTTP_409_CONFLICT, "A sala já tem alunos: não pode voltar a ser rascunho")
+    if campos.get("rascunho") is False and s.rascunho:
+        _validar_publicacao(s)
+    if "embaralhar_questoes" in campos and campos["embaralhar_questoes"] is not None:
+        if campos["embaralhar_questoes"] != s.embaralhar_questoes and db.scalar(
+            select(func.count()).select_from(Aluno).where(Aluno.sala_id == s.id)
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "A ordem das questões não pode mudar depois que alunos entraram na sala"
+            )
+    # max_infracoes pode ser enviado como null para desligar o bloqueio automático.
+    mudancas: dict = {}
+    for campo, valor in campos.items():
+        if valor is None and campo != "max_infracoes":
+            continue
+        antes = getattr(s, campo)
+        if antes != valor and not (
+            isinstance(antes, datetime) and isinstance(valor, datetime) and como_utc(antes) == como_utc(valor)
+        ):
+            mudancas[campo] = {"de": _valor_log(antes), "para": _valor_log(valor)}
+        setattr(s, campo, valor)
+    db.commit()
+    if mudancas:
+        nomes = ", ".join(_ROTULOS_SALA.get(c, c) for c in mudancas)
+        registrar(db, prof, "sala.editar", f"Alterou: {nomes}", sala_id=s.id, detalhes=mudancas)
+    return _sala_out(db, s)
+
+
+_ROTULOS_SALA = {
+    "nome": "nome",
+    "inicio_em": "início",
+    "duracao_minutos": "duração",
+    "ativa": "ativa",
+    "rascunho": "rascunho",
+    "max_tentativas": "máx. de envios",
+    "max_infracoes": "máx. de infrações",
+    "exigir_liberacao_professor": "liberação pelo professor",
+    "embaralhar_questoes": "embaralhar questões",
+    "primeira_aquecimento": "1ª questão de aquecimento",
+    "cursos": "cursos",
+}
+
+
+def _valor_log(v: object) -> object:
+    if isinstance(v, datetime):
+        return como_utc(v).isoformat()
+    if isinstance(v, list | tuple):
+        return list(v)
+    return v
+
+
+@router.post("/salas/{sala_id}/duplicar", response_model=SalaOut, status_code=status.HTTP_201_CREATED)
+def duplicar_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> SalaOut:
+    """Mesma prova (questões, regras, cursos) para outra turma: novo código e nova senha.
+    A cópia nasce como RASCUNHO, agendada para amanhã no mesmo horário; ajuste e publique."""
+    s = _sala_do_prof(db, prof, sala_id)
+    inicio = como_utc(s.inicio_em)
+    amanha = agora_utc() + timedelta(days=1)
+    for _ in range(10):
+        copia = Sala(
+            professor_id=s.professor_id,  # a cópia continua do mesmo professor responsável
+            codigo=gerar_codigo_sala(),
+            senha=gerar_codigo_sala(),
+            nome=f"{s.nome} (cópia)"[:120],
+            inicio_em=amanha.replace(hour=inicio.hour, minute=inicio.minute, second=0, microsecond=0),
+            duracao_minutos=s.duracao_minutos,
+            ativa=True,
+            rascunho=True,
+            max_tentativas=s.max_tentativas,
+            max_infracoes=s.max_infracoes,
+            exigir_liberacao_professor=s.exigir_liberacao_professor,
+            embaralhar_questoes=s.embaralhar_questoes,
+            primeira_aquecimento=s.primeira_aquecimento,
+            cursos=list(s.cursos),
+            questoes=[SalaQuestao(questao_id=sq.questao_id, ordem=sq.ordem) for sq in s.questoes],
+        )
+        db.add(copia)
+        try:
+            db.commit()
+            registrar(
+                db,
+                prof,
+                "sala.duplicar",
+                f'Duplicou a sala "{s.nome}" ({s.codigo})',
+                sala_id=s.id,
+                alvo_tipo="sala",
+                alvo_id=copia.id,
+            )
+            registrar(db, prof, "sala.criar", f'Criada como cópia de "{s.nome}" ({s.codigo})', sala_id=copia.id)
+            return _sala_out(db, _sala_do_prof(db, prof, copia.id))
+        except IntegrityError:
+            db.rollback()
+    raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Não foi possível gerar um código único")
+
+
+@router.post("/salas/{sala_id}/nova-senha", response_model=SalaOut)
+def nova_senha(sala_id: int, prof: ProfessorAtual, db: DB) -> SalaOut:
+    """Gera outra senha (ex.: vazou). Quem já entrou continua na sala."""
+    s = _sala_do_prof(db, prof, sala_id)
+    s.senha = gerar_codigo_sala()
+    db.commit()
+    registrar(db, prof, "sala.nova_senha", "Gerou uma nova senha da sala", sala_id=s.id)
+    return _sala_out(db, s)
+
+
+def _validar_publicacao(s: Sala) -> None:
+    if not s.questoes:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Adicione ao menos uma questão antes de publicar")
+    rascunhos = [sq.questao.titulo for sq in s.questoes if sq.questao.rascunho]
+    if rascunhos:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Publique antes as questões em rascunho: {', '.join(rascunhos)}")
+
+
+@router.post("/salas/{sala_id}/publicar", response_model=SalaOut)
+def publicar_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> SalaOut:
+    """Tira a sala do rascunho: a partir de agora o código e a senha funcionam (no horário)."""
+    s = _sala_do_prof(db, prof, sala_id)
+    _validar_publicacao(s)
+    s.rascunho = False
+    s.ativa = True
+    db.commit()
+    registrar(db, prof, "sala.publicar", "Publicou a sala", sala_id=s.id)
+    return _sala_out(db, s)
+
+
+@router.post("/salas/{sala_id}/iniciar", response_model=SalaOut)
+def iniciar_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> SalaOut:
+    s = _sala_do_prof(db, prof, sala_id)
+    _validar_publicacao(s)
+    reabrindo = s.encerrada_em is not None
+    s.rascunho = False  # iniciar publica
+    s.inicio_em = agora_utc()
+    s.ativa = True
+    s.encerrada_em = None
+    s.envio_final_em = None  # no novo fim, o envio final automático roda de novo
+    db.commit()
+    if reabrindo:
+        registrar(db, prof, "sala.reabrir", "Reabriu a sala (o tempo recomeçou agora)", sala_id=s.id)
+    else:
+        registrar(db, prof, "sala.iniciar", "Iniciou a sala agora", sala_id=s.id)
+    return _sala_out(db, s)
+
+
+@router.post("/salas/{sala_id}/encerrar", response_model=SalaOut)
+def encerrar_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> SalaOut:
+    s = _sala_do_prof(db, prof, sala_id)
+    s.encerrada_em = agora_utc()
+    db.commit()
+    registrar(db, prof, "sala.encerrar", "Encerrou a sala", sala_id=s.id)
+    return _sala_out(db, s)
+
+
+def _validar_questoes_para_sala(db: DB, prof: Professor, questao_ids: list[int]) -> None:
+    """Todas existem, o usuário tem acesso e nenhuma está em rascunho."""
+    if not questao_ids:
+        return
+    validas = set(
+        db.scalars(select(Questao.id).where(Questao.id.in_(questao_ids), filtro_dono(Questao.professor_id, prof)))
+    )
+    if validas != set(questao_ids):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Questão inexistente ou sem acesso")
+    rascunhos = list(db.scalars(select(Questao.titulo).where(Questao.id.in_(questao_ids), Questao.rascunho.is_(True))))
+    if rascunhos:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Publique antes de usar numa sala (rascunho): {', '.join(rascunhos)}"
+        )
+
+
+@router.put("/salas/{sala_id}/questoes", response_model=SalaOut)
+def definir_questoes(sala_id: int, dados: DefinirQuestoesIn, prof: ProfessorAtual, db: DB) -> SalaOut:
+    s = _sala_do_prof(db, prof, sala_id)
+    _validar_questoes_para_sala(db, prof, dados.questao_ids)
+    antes = [sq.questao_id for sq in s.questoes]
+    s.questoes.clear()
+    db.flush()  # remove antes de inserir, para não violar UNIQUE(sala, ordem)
+    s.questoes.extend(SalaQuestao(questao_id=qid, ordem=i) for i, qid in enumerate(dados.questao_ids))
+    db.commit()
+    if antes != list(dados.questao_ids):
+        n = len(dados.questao_ids)
+        rotulo = "1 questão" if n == 1 else f"{n} questões"
+        registrar(
+            db,
+            prof,
+            "sala.questoes",
+            f"Definiu as questões da sala ({rotulo})",
+            sala_id=sala_id,
+            detalhes={"antes": antes, "depois": list(dados.questao_ids)},
+        )
+    db.expire(s)
+    return _sala_out(db, _sala_do_prof(db, prof, sala_id))
+
+
+@router.delete("/salas/{sala_id}", status_code=status.HTTP_204_NO_CONTENT)
+def excluir_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> Response:
+    """Quem pode excluir:
+    - admin: qualquer sala, mesmo com alunos (apaga junto alunos, envios, infrações e rascunhos);
+    - professor: só a sala em RASCUNHO (que nunca recebeu alunos);
+    - monitor: nenhuma.
+    A auditoria guarda o registro da exclusão (com as quantidades apagadas)."""
+    exigir_pode_excluir(prof)
+    s = _sala_do_prof(db, prof, sala_id)
+    if prof.papel is not Papel.ADMIN and not s.rascunho:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Professores só excluem salas em rascunho. Para excluir esta, peça a um administrador.",
+        )
+    ids_alunos = list(db.scalars(select(Aluno.id).where(Aluno.sala_id == s.id)))
+    n_envios = db.scalar(select(func.count()).select_from(Submissao).where(Submissao.sala_id == s.id)) or 0
+    nome, codigo, sid = s.nome, s.codigo, s.id
+    if ids_alunos:  # apaga explicitamente (não depende do ON DELETE CASCADE do banco)
+        db.execute(delete(RascunhoCodigo).where(RascunhoCodigo.aluno_id.in_(ids_alunos)))
+        db.execute(delete(Infracao).where(Infracao.aluno_id.in_(ids_alunos)))
+        db.execute(delete(Submissao).where(Submissao.sala_id == s.id))
+        db.execute(delete(Aluno).where(Aluno.sala_id == s.id))
+    db.delete(s)
+    db.commit()
+    extra = f" com {len(ids_alunos)} aluno(s) e {n_envios} envio(s)" if ids_alunos else ""
+    registrar(
+        db,
+        prof,
+        "sala.excluir",
+        f'Excluiu a sala "{nome}" ({codigo}){extra}',
+        alvo_tipo="sala",
+        alvo_id=sid,
+        detalhes={"alunos": len(ids_alunos), "envios": n_envios} if ids_alunos else None,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ================================================================== acompanhamento
+@router.get("/salas/{sala_id}/alunos", response_model=list[AlunoPainelOut])
+def listar_alunos(sala_id: int, prof: ProfessorAtual, db: DB) -> list[AlunoPainelOut]:
+    s = _sala_do_prof(db, prof, sala_id)
+    alunos = db.scalars(select(Aluno).where(Aluno.sala_id == s.id).order_by(Aluno.nome_completo)).all()
+    infr = dict(
+        db.execute(
+            select(Infracao.aluno_id, func.count()).join(Aluno).where(Aluno.sala_id == s.id).group_by(Infracao.aluno_id)
+        ).all()
+    )
+    tent = dict(
+        db.execute(
+            select(Submissao.aluno_id, func.count()).where(Submissao.sala_id == s.id).group_by(Submissao.aluno_id)
+        ).all()
+    )
+    filtro_vale = [Submissao.questao_id != s.id_aquecimento] if s.id_aquecimento is not None else []
+    resolv = dict(
+        db.execute(
+            select(Submissao.aluno_id, func.count(func.distinct(Submissao.questao_id)))
+            .where(Submissao.sala_id == s.id, Submissao.status == StatusSubmissao.ACCEPTED, *filtro_vale)
+            .group_by(Submissao.aluno_id)
+        ).all()
+    )
+    agora = agora_utc()
+    return [
+        AlunoPainelOut(
+            id=a.id,
+            nome_completo=a.nome_completo,
+            ra=a.ra,
+            curso=a.curso,
+            periodo=a.periodo,
+            faixa=a.faixa,
+            faixa_preta=a.faixa_preta,
+            pausado=a.pausado,
+            bloqueado=a.bloqueado,
+            reentrada_liberada=bool(
+                a.reentrada_liberada and a.reentrada_expira_em and como_utc(a.reentrada_expira_em) > agora
+            ),
+            total_infracoes=infr.get(a.id, 0),
+            resolvidas=resolv.get(a.id, 0),
+            nota=calcular_nota(resolv.get(a.id, 0), s.total_que_vale),
+            tentativas=tent.get(a.id, 0),
+            ultimo_acesso_em=_ts(a.ultimo_acesso_em),
+            finalizado_em=_ts(a.finalizado_em),
+            online=bool(a.ultimo_acesso_em and agora - como_utc(a.ultimo_acesso_em) < timedelta(seconds=20)),
+            criado_em=como_utc(a.criado_em),
+        )
+        for a in alunos
+    ]
+
+
+def _acao_aluno(sala_id: int, aluno_id: int, prof: Professor, db: DB, acao: str, verbo: str, **campos: bool) -> dict:
+    s = _sala_do_prof(db, prof, sala_id)
+    _exigir_sala_nao_encerrada(s)
+    a = _aluno_da_sala(db, s, aluno_id)
+    for k, v in campos.items():
+        setattr(a, k, v)
+    db.commit()
+    registrar(
+        db, prof, acao, f"{verbo} o aluno {a.nome_completo} (RA {a.ra})", sala_id=s.id, alvo_tipo="aluno", alvo_id=a.id
+    )
+    return {"pausado": a.pausado, "bloqueado": a.bloqueado, "reentrada_liberada": a.reentrada_liberada}
+
+
+@router.post("/salas/{sala_id}/alunos/{aluno_id}/liberar")
+def liberar_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB) -> dict:
+    """Despausa (após infração)."""
+    return _acao_aluno(sala_id, aluno_id, prof, db, "aluno.liberar", "Liberou", pausado=False)
+
+
+@router.post("/salas/{sala_id}/alunos/{aluno_id}/bloquear")
+def bloquear_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB) -> dict:
+    return _acao_aluno(sala_id, aluno_id, prof, db, "aluno.bloquear", "Bloqueou", bloqueado=True)
+
+
+@router.post("/salas/{sala_id}/alunos/{aluno_id}/desbloquear")
+def desbloquear_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB) -> dict:
+    return _acao_aluno(sala_id, aluno_id, prof, db, "aluno.desbloquear", "Desbloqueou", bloqueado=False, pausado=False)
+
+
+@router.post("/salas/{sala_id}/alunos/{aluno_id}/encerrar")
+def encerrar_prova_do_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB, judge: Judge) -> dict:
+    """Termina a prova de UM aluno agora (ex.: bloqueado por infrações e o professor decidiu fechar).
+
+    O último código salvo de cada questão não resolvida é enviado na hora, como no fim do tempo.
+    O aluno sai do bloqueio e vê a tela de resultado. Não dá para desfazer (reabrir só a sala toda)."""
+    s = _sala_do_prof(db, prof, sala_id)
+    _exigir_sala_nao_encerrada(s)
+    a = _aluno_da_sala(db, s, aluno_id)
+    if a.finalizado_em is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "A prova deste aluno já terminou")
+    try:
+        enviados = enviar_do_aluno(db, judge, s, a)
+    except SandboxError as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Juiz indisponível: tente de novo") from exc
+    a.finalizado_em = agora_utc()
+    a.encerrado_pela_equipe = True
+    a.bloqueado = False
+    a.pausado = False
+    db.commit()
+    registrar(
+        db,
+        prof,
+        "aluno.encerrar",
+        f"Encerrou a prova de {a.nome_completo} (RA {a.ra}); {enviados} código(s) enviado(s) automaticamente",
+        sala_id=s.id,
+        alvo_tipo="aluno",
+        alvo_id=a.id,
+    )
+    return {"enviados": enviados, "aluno": a.nome_completo}
+
+
+@router.post("/salas/{sala_id}/alunos/{aluno_id}/reentrada")
+def liberar_reentrada(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB) -> dict:
+    """Gera um código de reentrada de USO ÚNICO (15 min) para o aluno que trocou de computador.
+
+    O professor entrega o código pessoalmente: quem souber só o RA do colega não entra.
+    Ao ser usado, o token antigo (do outro computador) deixa de valer.
+    """
+    s = _sala_do_prof(db, prof, sala_id)
+    _exigir_sala_nao_encerrada(s)
+    a = _aluno_da_sala(db, s, aluno_id)
+    codigo = gerar_codigo_sala()
+    a.reentrada_liberada = True
+    a.reentrada_codigo_hash = hash_token(codigo)
+    a.reentrada_expira_em = agora_utc() + timedelta(minutes=15)
+    db.commit()
+    registrar(
+        db,
+        prof,
+        "aluno.reentrada",
+        f"Gerou código de reentrada para {a.nome_completo} (RA {a.ra})",
+        sala_id=s.id,
+        alvo_tipo="aluno",
+        alvo_id=a.id,
+    )
+    return {
+        "codigo_reentrada": codigo,
+        "expira_em": como_utc(a.reentrada_expira_em).isoformat(),
+        "aluno": a.nome_completo,
+    }
+
+
+@router.get("/salas/{sala_id}/infracoes", response_model=list[InfracaoOut])
+def listar_infracoes(sala_id: int, prof: ProfessorAtual, db: DB) -> list[InfracaoOut]:
+    s = _sala_do_prof(db, prof, sala_id)
+    linhas = db.execute(
+        select(Infracao, Aluno).join(Aluno).where(Aluno.sala_id == s.id).order_by(Infracao.criado_em.desc()).limit(1000)
+    ).all()
+    return [
+        InfracaoOut(
+            id=i.id,
+            aluno_id=a.id,
+            aluno_nome=a.nome_completo,
+            aluno_ra=a.ra,
+            tipo=i.tipo,
+            detalhes=i.detalhes,
+            criado_em=como_utc(i.criado_em),
+        )
+        for i, a in linhas
+    ]
+
+
+@router.get("/salas/{sala_id}/submissoes", response_model=list[SubmissaoProfOut])
+def listar_submissoes(
+    sala_id: int, prof: ProfessorAtual, db: DB, aluno_id: int | None = None
+) -> list[SubmissaoProfOut]:
+    s = _sala_do_prof(db, prof, sala_id)
+    numeros = {sq.questao_id: (sq.numero, sq.questao.titulo) for sq in s.questoes}
+    q = select(Submissao, Aluno).join(Aluno).where(Submissao.sala_id == s.id)
+    if aluno_id is not None:
+        q = q.where(Submissao.aluno_id == aluno_id)
+    linhas = db.execute(q.order_by(Submissao.id.desc()).limit(2000).options(selectinload(Submissao.questao))).all()
+    saida = []
+    for sub, a in linhas:
+        numero, titulo = numeros.get(sub.questao_id, (0, sub.questao.titulo))
+        saida.append(_submissao_out(sub, a, numero, titulo))
+    return saida
+
+
+def _submissao_out(sub: Submissao, a: Aluno, numero: int, titulo: str) -> SubmissaoProfOut:
+    return SubmissaoProfOut(
+        id=sub.id,
+        aluno_id=a.id,
+        aluno_nome=a.nome_completo,
+        questao_numero=numero,
+        questao_titulo=titulo,
+        tentativa=sub.tentativa,
+        status=sub.status,
+        casos_aprovados=sub.casos_aprovados,
+        casos_total=sub.casos_total,
+        tempo_execucao_ms=sub.tempo_execucao_ms,
+        segundos_desde_inicio=sub.segundos_desde_inicio,
+        criado_em=como_utc(sub.criado_em),
+        codigo=sub.codigo,
+        stderr=sub.stderr,
+        origem=sub.origem,
+    )
+
+
+@router.post("/salas/{sala_id}/importar", response_model=RelatorioSincronizacaoOut)
+def importar_pendrive(
+    sala_id: int, pacote: dict, prof: ProfessorAtual, db: DB, judge: Judge
+) -> RelatorioSincronizacaoOut:
+    """Importa o arquivo gerado no computador do aluno que ficou sem internet (pendrive).
+
+    O arquivo é assinado com a chave do aluno e encadeado por hash: adulterado = rejeitado.
+    Pode importar o mesmo arquivo mais de uma vez: nada é duplicado."""
+    s = _sala_do_prof(db, prof, sala_id)
+    aluno_id = pacote.get("aluno_id")
+    # bool é subclasse de int em Python; e ids fora do INTEGER do Postgres davam HTTP 500.
+    if not isinstance(aluno_id, int) or isinstance(aluno_id, bool) or not 1 <= aluno_id < 2**31:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Arquivo inválido")
+    aluno = db.scalar(select(Aluno).where(Aluno.id == aluno_id, Aluno.sala_id == s.id))
+    if aluno is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "O aluno deste arquivo não pertence a esta sala")
+    try:
+        rel = processar_pacote(db, judge, aluno, pacote, OrigemEnvio.PENDRIVE)
+    except PacoteInvalido as exc:
+        registrar(
+            db,
+            prof,
+            "pendrive.rejeitado",
+            f"Arquivo do pendrive de {aluno.nome_completo} rejeitado: {exc}",
+            sala_id=s.id,
+            alvo_tipo="aluno",
+            alvo_id=aluno.id,
+        )
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    registrar(
+        db,
+        prof,
+        "pendrive.importar",
+        f"Importou o arquivo do pendrive de {aluno.nome_completo} (RA {aluno.ra})",
+        sala_id=s.id,
+        alvo_tipo="aluno",
+        alvo_id=aluno.id,
+        detalhes=relatorio_out(rel).model_dump(mode="json"),
+    )
+    return relatorio_out(rel)
+
+
+@router.get("/salas/{sala_id}/placar", response_model=list[PlacarLinhaOut])
+def placar(sala_id: int, prof: ProfessorAtual, db: DB) -> list[PlacarLinhaOut]:
+    return montar_placar(db, _sala_do_prof(db, prof, sala_id))
+
+
+# ================================================================== relatórios
+def _arquivo(conteudo: bytes, nome: str, tipo: str) -> Response:
+    return Response(
+        content=conteudo,
+        media_type=tipo,
+        headers={"Content-Disposition": f'attachment; filename="{nome}"'},
+    )
+
+
+@router.get("/salas/{sala_id}/relatorio.csv")
+def relatorio_csv(sala_id: int, prof: ProfessorAtual, db: DB) -> Response:
+    s = _sala_do_prof(db, prof, sala_id)
+    registrar(
+        db,
+        prof,
+        "relatorio.baixar",
+        "Baixou relatório de envios (CSV)",
+        sala_id=s.id,
+        detalhes={"arquivo": "relatorio.csv"},
+    )
+    return _arquivo(gerar_csv_submissoes(db, s), f"relatorio-{s.codigo}.csv", "text/csv; charset=utf-8")
+
+
+@router.get("/salas/{sala_id}/notas.csv")
+def notas_csv(sala_id: int, prof: ProfessorAtual, db: DB) -> Response:
+    s = _sala_do_prof(db, prof, sala_id)
+    registrar(db, prof, "relatorio.baixar", "Baixou notas (CSV)", sala_id=s.id, detalhes={"arquivo": "notas.csv"})
+    return _arquivo(gerar_csv_notas(db, s), f"notas-{s.codigo}.csv", "text/csv; charset=utf-8")
+
+
+@router.get("/salas/{sala_id}/infracoes.csv")
+def infracoes_csv(sala_id: int, prof: ProfessorAtual, db: DB) -> Response:
+    s = _sala_do_prof(db, prof, sala_id)
+    registrar(
+        db, prof, "relatorio.baixar", "Baixou infrações (CSV)", sala_id=s.id, detalhes={"arquivo": "infracoes.csv"}
+    )
+    return _arquivo(gerar_csv_infracoes(db, s), f"infracoes-{s.codigo}.csv", "text/csv; charset=utf-8")
+
+
+@router.get("/salas/{sala_id}/relatorio.pdf")
+def relatorio_pdf(sala_id: int, prof: ProfessorAtual, db: DB) -> Response:
+    s = _sala_do_prof(db, prof, sala_id)
+    registrar(
+        db, prof, "relatorio.baixar", "Baixou relatório (PDF)", sala_id=s.id, detalhes={"arquivo": "relatorio.pdf"}
+    )
+    return _arquivo(gerar_pdf(db, s), f"relatorio-{s.codigo}.pdf", "application/pdf")

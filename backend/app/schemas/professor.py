@@ -1,0 +1,289 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.models.enums import Faixa, OrigemEnvio, SituacaoSala, StatusSubmissao, TipoInfracao
+from app.models.sala import CURSOS_PADRAO
+
+MAX_CASO = 1024 * 1024  # 1 MB por entrada/saída
+
+
+# ------------------------------------------------------------------ questões
+Nivel = Literal["facil", "medio", "dificil"]
+
+
+class CasoTesteIn(BaseModel):
+    entrada: str = Field(default="", max_length=MAX_CASO)
+    saida_esperada: str = Field(max_length=MAX_CASO)
+    eh_exemplo: bool = False
+
+
+class CasoTesteOut(CasoTesteIn):
+    id: int
+    ordem: int
+
+
+class QuestaoIn(BaseModel):
+    titulo: str = Field(min_length=1, max_length=200)
+    descricao: str = Field(default="", max_length=50_000)
+    formato_entrada: str = Field(default="", max_length=10_000)
+    formato_saida: str = Field(default="", max_length=10_000)
+    limite_tempo_ms: int = Field(default=1000, ge=100, le=10_000)
+    limite_memoria_mb: int = Field(default=128, ge=32, le=512)
+    casos: list[CasoTesteIn] = Field(default_factory=list, max_length=100)
+    # Rascunho: salva mesmo incompleta (sem descrição, casos ou exemplo). Publicar valida tudo.
+    rascunho: bool = False
+    # Professor responsável (admin e monitor de vários professores escolhem; senão é automático).
+    professor_id: int | None = None
+    nivel: Nivel = "facil"
+    temas: list[str] = Field(default_factory=list, max_length=10)
+
+    @field_validator("temas")
+    @classmethod
+    def _normalizar_temas(cls, v: list[str]) -> list[str]:
+        """Minúsculas, sem espaços sobrando, sem repetir; cada tema com 1 a 40 caracteres."""
+        saida: list[str] = []
+        for t in v:
+            t = " ".join(t.split()).lower()
+            if not t:
+                continue
+            if len(t) > 40:
+                raise ValueError("Cada tema pode ter no máximo 40 caracteres")
+            if t not in saida:
+                saida.append(t)
+        return saida
+
+    @model_validator(mode="after")
+    def _completa_para_publicar(self) -> "QuestaoIn":
+        if self.rascunho:
+            return self
+        if not self.descricao.strip():
+            raise ValueError("Escreva a descrição (ou salve como rascunho)")
+        if not self.casos:
+            raise ValueError("Adicione ao menos um caso de teste (ou salve como rascunho)")
+        if not any(c.eh_exemplo for c in self.casos):
+            raise ValueError("Marque ao menos um caso como exemplo (visível ao aluno)")
+        return self
+
+
+class QuestaoResumoOut(BaseModel):
+    id: int
+    titulo: str
+    limite_tempo_ms: int
+    limite_memoria_mb: int
+    total_casos: int
+    total_exemplos: int
+    rascunho: bool
+    professor_nome: str
+    criado_em: datetime
+    nivel: Nivel = "facil"
+    temas: list[str] = []
+
+
+class QuestaoOut(BaseModel):
+    id: int
+    titulo: str
+    descricao: str
+    formato_entrada: str
+    formato_saida: str
+    limite_tempo_ms: int
+    limite_memoria_mb: int
+    casos: list[CasoTesteOut]
+    rascunho: bool
+    professor_id: int
+    professor_nome: str
+    criado_em: datetime
+    nivel: Nivel = "facil"
+    temas: list[str] = []
+
+
+class TestarSolucaoIn(BaseModel):
+    codigo: str = Field(min_length=1, max_length=64 * 1024)
+
+
+class TestarSolucaoOut(BaseModel):
+    status: StatusSubmissao
+    casos_aprovados: int
+    casos_total: int
+    tempo_max_ms: int
+    stderr: str | None
+
+
+# ------------------------------------------------------------------ salas
+def _validar_cursos(v: list[str] | None) -> list[str] | None:
+    if v is None:
+        return v
+    limpos: list[str] = []
+    for c in v:
+        c = " ".join(c.split())
+        if not 2 <= len(c) <= 120:
+            raise ValueError("Cada curso deve ter entre 2 e 120 caracteres")
+        if c.lower() not in {x.lower() for x in limpos}:
+            limpos.append(c)
+    if not limpos:
+        raise ValueError("Informe ao menos um curso")
+    return limpos
+
+
+class SalaIn(BaseModel):
+    nome: str = Field(min_length=1, max_length=120)
+    inicio_em: datetime
+    duracao_minutos: int = Field(ge=1, le=24 * 60)
+    ativa: bool = False
+    max_tentativas: int = Field(default=3, ge=1, le=10)
+    max_infracoes: int | None = Field(default=None, ge=1, le=100)
+    exigir_liberacao_professor: bool = False
+    embaralhar_questoes: bool = True
+    primeira_aquecimento: bool = True
+    cursos: list[str] = Field(default_factory=lambda: list(CURSOS_PADRAO), max_length=30)
+    rascunho: bool = False  # em preparação: invisível para os alunos até publicar
+    professor_id: int | None = None  # responsável (admin/monitor de vários professores escolhem)
+    # Questões da prova já na criação (na ordem). Vazio = escolher depois, na página da sala.
+    questao_ids: list[int] = Field(default_factory=list, max_length=50)
+
+    _cursos = field_validator("cursos")(classmethod(lambda cls, v: _validar_cursos(v)))
+
+    @field_validator("inicio_em")
+    @classmethod
+    def _exigir_fuso(cls, v: datetime) -> datetime:
+        if v.tzinfo is None:
+            raise ValueError("Informe o fuso horário (ex.: 2026-11-23T19:00:00-03:00)")
+        return v
+
+
+class SalaPatch(BaseModel):
+    nome: str | None = Field(default=None, min_length=1, max_length=120)
+    inicio_em: datetime | None = None
+    duracao_minutos: int | None = Field(default=None, ge=1, le=24 * 60)
+    ativa: bool | None = None
+    max_tentativas: int | None = Field(default=None, ge=1, le=10)
+    max_infracoes: int | None = Field(default=None, ge=1, le=100)
+    exigir_liberacao_professor: bool | None = None
+    embaralhar_questoes: bool | None = None
+    primeira_aquecimento: bool | None = None
+    cursos: list[str] | None = Field(default=None, max_length=30)
+    rascunho: bool | None = None
+
+    _cursos = field_validator("cursos")(classmethod(lambda cls, v: _validar_cursos(v)))
+
+    @field_validator("inicio_em")
+    @classmethod
+    def _exigir_fuso(cls, v: datetime | None) -> datetime | None:
+        if v is not None and v.tzinfo is None:
+            raise ValueError("Informe o fuso horário")
+        return v
+
+
+class SalaQuestaoOut(BaseModel):
+    questao_id: int
+    numero: int
+    titulo: str
+
+
+class SalaOut(BaseModel):
+    id: int
+    codigo: str
+    senha: str
+    nome: str
+    inicio_em: datetime
+    abre_em: datetime  # entrada liberada (sala de espera) a partir daqui
+    fim_em: datetime
+    duracao_minutos: int
+    ativa: bool
+    situacao: SituacaoSala
+    max_tentativas: int
+    max_infracoes: int | None
+    exigir_liberacao_professor: bool
+    embaralhar_questoes: bool
+    primeira_aquecimento: bool
+    encerrada_em: datetime | None
+    cursos: list[str]
+    rascunho: bool
+    professor_id: int
+    professor_nome: str
+    criado_em: datetime | None = None
+    total_alunos: int
+    questoes: list[SalaQuestaoOut]
+
+
+class DefinirQuestoesIn(BaseModel):
+    questao_ids: list[int] = Field(max_length=50)
+
+    @field_validator("questao_ids")
+    @classmethod
+    def _sem_repeticao(cls, v: list[int]) -> list[int]:
+        if len(set(v)) != len(v):
+            raise ValueError("Questões repetidas")
+        return v
+
+
+# ------------------------------------------------------------------ acompanhamento
+class AlunoPainelOut(BaseModel):
+    id: int
+    nome_completo: str
+    ra: str
+    curso: str
+    periodo: int
+    faixa: Faixa
+    faixa_preta: bool = False
+    pausado: bool
+    bloqueado: bool
+    reentrada_liberada: bool
+    total_infracoes: int
+    resolvidas: int
+    nota: float
+    tentativas: int
+    ultimo_acesso_em: datetime | None
+    finalizado_em: datetime | None
+    online: bool  # acessou nos últimos 20 s (o front do aluno faz polling a cada 5 s)
+    criado_em: datetime
+
+
+class InfracaoOut(BaseModel):
+    id: int
+    aluno_id: int
+    aluno_nome: str
+    aluno_ra: str
+    tipo: TipoInfracao
+    detalhes: str | None
+    criado_em: datetime
+
+
+class PlacarQuestaoOut(BaseModel):
+    numero: int
+    aquecimento: bool = False
+    aceita: bool
+    tentativas: int
+    segundos: int | None  # momento do Accepted (desde o início)
+
+
+class PlacarLinhaOut(BaseModel):
+    posicao: int
+    aluno_id: int
+    nome_completo: str
+    ra: str
+    faixa: Faixa
+    faixa_preta: bool = False
+    resolvidas: int
+    nota: float
+    penalidade_s: int
+    questoes: list[PlacarQuestaoOut]
+
+
+class SubmissaoProfOut(BaseModel):
+    id: int
+    aluno_id: int
+    aluno_nome: str
+    questao_numero: int
+    questao_titulo: str
+    tentativa: int
+    status: StatusSubmissao
+    casos_aprovados: int
+    casos_total: int
+    tempo_execucao_ms: int | None
+    segundos_desde_inicio: int
+    criado_em: datetime
+    codigo: str
+    stderr: str | None
+    origem: OrigemEnvio  # online | offline | pendrive
