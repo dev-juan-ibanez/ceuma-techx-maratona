@@ -20,8 +20,10 @@ services:
     environment:
       # Atrás de um proxy: a faixa de IPs dele (o nginx só aceita o X-Forwarded-For vindo dali).
       REAL_IP_FROM: ${REAL_IP_FROM:-127.0.0.1}
-      WEB_UPSTREAM: web:3000
-      API_UPSTREAM: api:8000 # /api vai direto para a API (sem o limite de 30 s do proxy do Next)
+      # Nomes ÚNICOS: atrás do Traefik o nginx também entra na rede dele, onde outros sistemas podem
+      # ter serviços chamados "api" ou "web" (o Docker resolveria o nome para o container errado: 502).
+      WEB_UPSTREAM: maratona-web:3000
+      API_UPSTREAM: maratona-api:8000 # /api vai direto para a API (sem o limite de 30 s do proxy do Next)
     volumes:
       - ./deploy/nginx:/etc/nginx/templates:ro
     depends_on: [web, api]
@@ -34,7 +36,9 @@ services:
       args:
         BACKEND_URL: http://api:8000
     depends_on: [api]
-    networks: [borda, app]
+    networks:
+      borda: { aliases: [maratona-web] }
+      app: { aliases: [maratona-web] }
     restart: unless-stopped
 
   api:
@@ -55,7 +59,10 @@ services:
       secrets-init: { condition: service_completed_successfully }
       db: { condition: service_healthy }
       judge: { condition: service_healthy }
-    networks: [app, dados, juiz]
+    networks:
+      app: { aliases: [maratona-api] }
+      dados: {}
+      juiz: {}
     restart: unless-stopped
 
   judge:
