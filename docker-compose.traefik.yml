@@ -1,0 +1,40 @@
+# Produção atrás de um Traefik que já existe na máquina (ele cuida do HTTPS e do certificado).
+#
+# Ligado pelo .env com:  COMPOSE_FILE=docker-compose.yml:docker-compose.traefik.yml
+# (assim o comando continua sendo só `docker compose up --build -d`).
+#
+# Variáveis (no .env; veja .env.example e deploy/gerar-env.sh):
+#   DOMINIO              ex.: techx-maratona.sentinel-tech.cloud (registro A apontando para a VPS)
+#   TRAEFIK_NETWORK      rede Docker onde o Traefik enxerga os containers
+#   TRAEFIK_ENTRYPOINT   entrypoint HTTPS do Traefik (ex.: websecure)
+#   TRAEFIK_ENTRYPOINT_HTTP  entrypoint HTTP (ex.: web), redirecionado para HTTPS
+#   TRAEFIK_CERTRESOLVER nome do certresolver do Let's Encrypt (ex.: letsencrypt)
+#   REAL_IP_FROM         faixa (CIDR) da rede do Traefik, para o IP real do aluno chegar à API
+
+services:
+  nginx:
+    networks: [borda, app, traefik]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETWORK:?defina TRAEFIK_NETWORK no .env}
+      # HTTPS
+      traefik.http.routers.maratona.rule: Host(`${DOMINIO:?defina DOMINIO no .env}`)
+      traefik.http.routers.maratona.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.maratona.tls: "true"
+      traefik.http.routers.maratona.tls.certresolver: ${TRAEFIK_CERTRESOLVER:-letsencrypt}
+      traefik.http.routers.maratona.middlewares: maratona-seguranca
+      traefik.http.services.maratona.loadbalancer.server.port: "80"
+      # HTTP -> HTTPS
+      traefik.http.routers.maratona-http.rule: Host(`${DOMINIO}`)
+      traefik.http.routers.maratona-http.entrypoints: ${TRAEFIK_ENTRYPOINT_HTTP:-web}
+      traefik.http.routers.maratona-http.middlewares: maratona-https
+      traefik.http.middlewares.maratona-https.redirectscheme.scheme: https
+      traefik.http.middlewares.maratona-https.redirectscheme.permanent: "true"
+      # HSTS: o navegador passa a usar sempre HTTPS neste domínio
+      traefik.http.middlewares.maratona-seguranca.headers.stsSeconds: "31536000"
+      traefik.http.middlewares.maratona-seguranca.headers.stsIncludeSubdomains: "false"
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK}

@@ -266,6 +266,15 @@ docker compose down -v             # parar e APAGAR tudo (banco e segredos)
 
 **Produção:** copie `.env.example` para `.env` e defina `SEED_DEMO=false` (os usuários demo têm senha conhecida), `POSTGRES_PASSWORD` e `PUBLIC_PORT`. Depois crie o primeiro admin com `docker compose exec api python -m scripts.criar_professor --admin` e os demais usuários pela tela **Usuários**. Se o banco já tiver os usuários `@demo.local`, desative-os em **Usuários** (o `SEED_DEMO=false` só impede que sejam criados de novo). Termine o HTTPS no nginx ou num balanceador à frente; HTTPS é obrigatório porque os tokens trafegam como Bearer. Para o gVisor, instale o `runsc` no host e descomente `SANDBOX_RUNTIME: runsc` no serviço `judge`.
 
+**Produção na VPS com domínio (atrás do Traefik):** a VPS já tem um Traefik nas portas 80/443, que cuida do HTTPS e do certificado Let's Encrypt. A maratona entra atrás dele, sem porta pública própria.
+
+1. DNS: registro **A** `techx-maratona` → IP da VPS.
+2. Na VPS, na pasta do projeto: `sh deploy/gerar-env.sh techx-maratona.sentinel-tech.cloud`. O script descobre a rede, os entrypoints e o certresolver do Traefik, gera uma senha aleatória para o banco e cria o `.env` (com `COMPOSE_FILE` ligando o `docker-compose.traefik.yml`). Confira o que ele imprimiu.
+3. `docker compose up --build -d` e crie o primeiro admin: `docker compose exec api python -m scripts.criar_professor --admin`.
+4. Acesse `https://techx-maratona.sentinel-tech.cloud`.
+
+Detalhes: o nginx da maratona fica preso em `127.0.0.1:8090`; o Traefik redireciona http → https e liga o HSTS; o IP real do aluno (usado no limite de tentativas e na auditoria) só é aceito quando vem da rede do Traefik (`REAL_IP_FROM`), então um aluno não consegue forjá-lo.
+
 ### Sem Docker para a aplicação (desenvolvimento com hot reload)
 
 O Docker ainda é necessário para o sandbox.

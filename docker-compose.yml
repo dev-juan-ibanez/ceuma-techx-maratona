@@ -15,8 +15,11 @@
 services:
   nginx:
     image: nginx:1.27-alpine
-    ports: ["${PUBLIC_PORT:-8080}:80"]
+    # Atrás de um proxy (Traefik da VPS): PUBLIC_BIND=127.0.0.1 deixa a porta só para a própria máquina.
+    ports: ["${PUBLIC_BIND:-0.0.0.0}:${PUBLIC_PORT:-8080}:80"]
     environment:
+      # Atrás de um proxy: a faixa de IPs dele (o nginx só aceita o X-Forwarded-For vindo dali).
+      REAL_IP_FROM: ${REAL_IP_FROM:-127.0.0.1}
       WEB_UPSTREAM: web:3000
       API_UPSTREAM: api:8000 # /api vai direto para a API (sem o limite de 30 s do proxy do Next)
     volumes:

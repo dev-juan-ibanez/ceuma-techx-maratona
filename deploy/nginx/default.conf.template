@@ -5,6 +5,19 @@
 # (verificado). Aqui o cabeçalho é SOBRESCRITO com o IP da conexão TCP, então o valor que
 # chega à API (TRUST_PROXY=true) não pode ser forjado pelo aluno.
 
+# IP real do aluno quando há um proxy na frente (o Traefik da VPS). O X-Forwarded-For só é aceito
+# se a conexão vier da faixa REAL_IP_FROM (a rede do Traefik); de qualquer outro lugar ele é
+# ignorado e vale o IP da conexão. Sem proxy, o padrão 127.0.0.1 não muda nada.
+set_real_ip_from ${REAL_IP_FROM};
+real_ip_header X-Forwarded-For;
+real_ip_recursive on;
+
+# HTTPS terminado no proxy: repassa "https" adiante (o nginx em si só fala http).
+map $http_x_forwarded_proto $proto_original {
+    default $scheme;
+    https   https;
+}
+
 server {
     listen 80;
     server_tokens off;
@@ -24,7 +37,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $proto_original;
         proxy_read_timeout 180s;
     }
 
@@ -34,7 +47,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $proto_original;
         proxy_read_timeout 180s;  # um envio pode esperar na fila do juiz
     }
 }
