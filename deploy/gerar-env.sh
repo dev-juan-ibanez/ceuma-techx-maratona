@@ -14,9 +14,29 @@ TRAEFIK=$(docker ps --filter "ancestor=traefik" --format '{{.Names}}' | head -n1
 REDE=$(docker inspect "$TRAEFIK" --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' | awk '{print $1}')
 FAIXA=$(docker network inspect "$REDE" --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | awk '{print $1}')
 ARGS=$(docker inspect "$TRAEFIK" --format '{{range .Config.Cmd}}{{println .}}{{end}}{{range .Args}}{{println .}}{{end}}')
-EP_HTTPS=$(echo "$ARGS" | sed -n 's/.*--entrypoints\.\([^.]*\)\.address=:443.*/\1/p' | head -n1)
-EP_HTTP=$(echo "$ARGS" | sed -n 's/.*--entrypoints\.\([^.]*\)\.address=:80$/\1/p' | head -n1)
+EP_HTTPS=$(echo "$ARGS" | sed -n 's/.*--entrypoints\.\([^.]*\)\.address=.*:443$/\1/p' | head -n1)
+EP_HTTP=$(echo "$ARGS" | sed -n 's/.*--entrypoints\.\([^.]*\)\.address=.*:80$/\1/p' | head -n1)
 RESOLVER=$(echo "$ARGS" | sed -n 's/.*--certificatesresolvers\.\([^.]*\)\..*/\1/p' | head -n1)
+
+# Traefik configurado por arquivo (--configFile=...yml): lê os nomes de lá.
+ARQ=$(echo "$ARGS" | sed -n 's/.*--configfile=\(.*\)/\1/Ip' | head -n1)
+if [ -n "$ARQ" ]; then
+  YML=$(docker exec "$TRAEFIK" cat "$ARQ" 2>/dev/null || true)
+  if [ -n "$YML" ]; then
+    LIDO=$(echo "$YML" | awk '
+      /^[^ #]/ { sec = $1 }
+      sec == "entryPoints:" && /^  [A-Za-z0-9_-]+:/ { ep = $1; sub(":", "", ep) }
+      sec == "entryPoints:" && /address:/ {
+        if ($0 ~ /:443([^0-9]|$)/) print "https=" ep
+        if ($0 ~ /:80([^0-9]|$)/)  print "http=" ep
+      }
+      sec == "certificatesResolvers:" && /^  [A-Za-z0-9_-]+:/ && !r { r = $1; sub(":", "", r); print "resolver=" r }
+    ')
+    [ -z "$EP_HTTPS" ] && EP_HTTPS=$(echo "$LIDO" | sed -n 's/^https=//p' | head -n1)
+    [ -z "$EP_HTTP" ] && EP_HTTP=$(echo "$LIDO" | sed -n 's/^http=//p' | head -n1)
+    [ -z "$RESOLVER" ] && RESOLVER=$(echo "$LIDO" | sed -n 's/^resolver=//p' | head -n1)
+  fi
+fi
 SENHA=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 40)
 
 cat > .env <<CONF
