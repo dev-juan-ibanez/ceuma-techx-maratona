@@ -12,6 +12,7 @@ import sys
 from app.core.security import hash_senha
 from app.db.session import SessionLocal
 from app.models import Papel, Professor
+from scripts.questao_padrao import garantir_boas_vindas
 
 if __name__ == "__main__":
     papel = Papel.ADMIN if "--admin" in sys.argv else Papel.MONITOR if "--monitor" in sys.argv else Papel.PROFESSOR
@@ -26,4 +27,7 @@ if __name__ == "__main__":
     with SessionLocal() as db:
         db.add(Professor(nome=nome, email=email, senha_hash=hash_senha(senha), papel=papel))
         db.commit()
+        q = garantir_boas_vindas(db)  # banco zerado: a questão padrão nasce com o primeiro usuário
     print(f"Usuário criado ({papel.value}).")
+    if q is not None:
+        print(f'Questão padrão "{q.titulo}" disponível no banco de questões (#{q.id}).')

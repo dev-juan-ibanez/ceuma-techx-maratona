@@ -10,6 +10,9 @@ until alembic upgrade head; do
   echo "Aguardando o banco... ($tentativas)"; sleep 2
 done
 
+# Questão padrão "Boas-vindas" (aquecimento): sempre, também em produção. Idempotente.
+python -m scripts.questao_padrao || echo "Aviso: não foi possível garantir a questão padrão"
+
 if [ "${SEED_DEMO:-false}" = "true" ]; then
   python -m scripts.init_db --demo
 fi

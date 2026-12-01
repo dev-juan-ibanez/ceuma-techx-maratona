@@ -15,6 +15,7 @@ from app.core.security import gerar_codigo_sala, hash_senha
 from app.db.session import SessionLocal
 from app.models import Aluno, CasoTeste, Papel, Professor, Questao, Sala, SalaQuestao, SituacaoSala
 from app.models.base import agora_utc
+from scripts.questao_padrao import TITULO_BOAS_VINDAS
 from scripts.questoes_demo import QUESTOES, TEMAS_DEMO
 
 EMAIL_DEMO = "prof@demo.local"
@@ -55,6 +56,8 @@ def criar_demo() -> None:
         questoes = []
         for dados in QUESTOES:
             q = existentes.get(dados["titulo"])
+            if q is None and dados["titulo"] == TITULO_BOAS_VINDAS:  # a padrão pode ser de outro dono
+                q = db.scalar(select(Questao).where(Questao.titulo == TITULO_BOAS_VINDAS).order_by(Questao.id))
             if q is not None and not q.temas:  # bancos antigos: classifica as de demonstração
                 q.nivel, q.temas = "facil", TEMAS_DEMO.get(dados["titulo"], [])
             if q is None:
