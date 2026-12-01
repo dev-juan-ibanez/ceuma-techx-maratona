@@ -1,0 +1,132 @@
+# Sobe tudo com UM comando, sem configuração prévia:
+#
+#   docker compose up --build -d      →  http://localhost:8080
+#
+#   internet ──► nginx ──► web (Next.js) ──► api (FastAPI) ──► db (Postgres)
+#                                             └──► judge ──► docker.sock ──► containers de sandbox
+#
+# - Só o nginx publica porta. web/api/db/judge ficam em redes internas (sem acesso à internet).
+# - A API NÃO tem acesso ao Docker: só o judge monta o docker.sock e só aceita a API (JUDGE_TOKEN).
+# - Segredos: na 1ª subida o serviço `secrets-init` gera JWT_SECRET e JUDGE_TOKEN aleatórios em
+#   volumes (nada de segredo fixo no repositório). Para fixá-los, defina-os num .env na raiz.
+# - SEED_DEMO=true cria o professor demo (prof@demo.local / troque-esta-senha) e uma sala.
+#   PARA PRODUÇÃO, use SEED_DEMO=false no .env e crie o professor com scripts.criar_professor.
+
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["${PUBLIC_PORT:-8080}:80"]
+    environment:
+      WEB_UPSTREAM: web:3000
+      API_UPSTREAM: api:8000 # /api vai direto para a API (sem o limite de 30 s do proxy do Next)
+    volumes:
+      - ./deploy/nginx:/etc/nginx/templates:ro
+    depends_on: [web, api]
+    networks: [borda, app]
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_URL: http://api:8000
+    depends_on: [api]
+    networks: [borda, app]
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://maratona:${POSTGRES_PASSWORD:-maratona}@db:5432/maratona
+      SECRETS_DIR: /run/segredos/api:/run/segredos/juiz # jwt_secret, judge_token
+      JWT_SECRET: ${JWT_SECRET:-} # vazio => usa o gerado
+      JUDGE_TOKEN: ${JUDGE_TOKEN:-}
+      JUDGE_URL: http://judge:9000
+      TRUST_PROXY: "true" # seguro: o nginx sobrescreve o X-Forwarded-For
+      CORS_ORIGINS: "[]" # o navegador fala só com o Next (mesma origem)
+      SEED_DEMO: ${SEED_DEMO:-true}
+    volumes:
+      - segredos-api:/run/segredos/api:ro
+      - segredos-juiz:/run/segredos/juiz:ro
+    depends_on:
+      secrets-init: { condition: service_completed_successfully }
+      db: { condition: service_healthy }
+      judge: { condition: service_healthy }
+    networks: [app, dados, juiz]
+    restart: unless-stopped
+
+  judge:
+    build: ./backend
+    command: ["uvicorn", "app.judge.server:app", "--host", "0.0.0.0", "--port", "9000", "--no-proxy-headers"]
+    user: root # precisa do docker.sock; o código dos alunos NUNCA roda aqui, só nos containers de sandbox
+    environment:
+      SECRETS_DIR: /run/segredos/juiz # só o judge_token: o juiz não conhece o JWT_SECRET
+      JUDGE_TOKEN: ${JUDGE_TOKEN:-}
+      SANDBOX_IMAGE: maratona-runner:py3.11
+      SANDBOX_MAX_CONCURRENT: ${SANDBOX_MAX_CONCURRENT:-} # vazio = automático (nº de CPUs)
+      # gVisor (Linux): instale o runsc no host e descomente — kernel isolado para o código dos alunos.
+      # SANDBOX_RUNTIME: runsc
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - segredos-juiz:/run/segredos/juiz:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health')"]
+      interval: 3s
+      retries: 20
+    depends_on:
+      secrets-init: { condition: service_completed_successfully }
+      sandbox-image: { condition: service_completed_successfully }
+    networks: [juiz]
+    restart: unless-stopped
+
+  # Gera os segredos UMA vez (persistem nos volumes; `docker compose down -v` os apaga).
+  secrets-init:
+    image: alpine:3.20
+    network_mode: none
+    volumes:
+      - segredos-api:/s/api
+      - segredos-juiz:/s/juiz
+    command:
+      - sh
+      - -c
+      - |
+        gerar() { [ -s "$$1" ] || head -c 48 /dev/urandom | base64 | tr -d '\n=+/' > "$$1"; }
+        gerar /s/api/jwt_secret
+        gerar /s/juiz/judge_token
+        chown -R 10001 /s/api /s/juiz   # a API roda como uid 10001 (o juiz é root)
+        chmod 0400 /s/api/jwt_secret /s/juiz/judge_token
+        echo "Segredos prontos."
+
+  # Só constrói a imagem de sandbox usada pelo juiz (não fica rodando).
+  sandbox-image:
+    build: ./backend/sandbox-image
+    image: maratona-runner:py3.11
+    entrypoint: ["true"]
+    network_mode: none
+
+  db:
+    image: postgres:16-alpine
+    command: ["postgres", "-c", "max_connections=200"] # API usa até 110 (pool) + folga
+    environment:
+      POSTGRES_USER: maratona
+      # A rede "dados" é interna: o banco não é acessível de fora. Em produção, troque no .env.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-maratona}
+      POSTGRES_DB: maratona
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maratona"]
+      interval: 3s
+      retries: 20
+    networks: [dados]
+    restart: unless-stopped
+
+networks:
+  borda: {}
+  app: { internal: true }
+  dados: { internal: true }
+  juiz: { internal: true }
+
+volumes:
+  pgdata:
+  segredos-api:
+  segredos-juiz:

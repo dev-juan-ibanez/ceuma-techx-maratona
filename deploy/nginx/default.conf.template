@@ -1,0 +1,40 @@
+# Proxy reverso público: a ÚNICA porta exposta. Em produção, termine o TLS aqui (ou num Caddy/Traefik).
+#
+# Por que ele é obrigatório para o rate limit por IP:
+# o Next.js repassa o X-Forwarded-For recebido do cliente SEM acrescentar o IP real
+# (verificado). Aqui o cabeçalho é SOBRESCRITO com o IP da conexão TCP, então o valor que
+# chega à API (TRUST_PROXY=true) não pode ser forjado pelo aluno.
+
+server {
+    listen 80;
+    server_tokens off;
+    # Compressão (o Python offline — Pyodide — cai de ~14 MB para ~5,7 MB)
+    gzip on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_types application/javascript text/javascript text/css application/json application/wasm application/octet-stream;
+
+    client_max_body_size 10m;  # arquivo do pendrive (até ~10 questões x 3 envios de 64 KB)
+
+    # API direto para o FastAPI (sem passar pelo proxy do Next.js, que corta em 30 s: um envio
+    # esperando na fila do juiz chegava ao aluno como erro 500 — achado do teste de carga).
+    location /api/ {
+        proxy_pass http://${API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 180s;
+    }
+
+    location / {
+        proxy_pass http://${WEB_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 180s;  # um envio pode esperar na fila do juiz
+    }
+}
