@@ -106,11 +106,11 @@ function Senha() {
           <EntradaSenha autoComplete="current-password" required value={f.atual} onChange={(e) => setF({ ...f, atual: e.target.value })} />
         </Campo>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Campo rotulo="Nova senha" dica="Mínimo de 12 caracteres.">
-            <EntradaSenha autoComplete="new-password" required minLength={12} value={f.nova} onChange={(e) => setF({ ...f, nova: e.target.value })} />
+          <Campo rotulo="Nova senha" dica="Mínimo de 8 caracteres.">
+            <EntradaSenha autoComplete="new-password" required minLength={8} value={f.nova} onChange={(e) => setF({ ...f, nova: e.target.value })} />
           </Campo>
           <Campo rotulo="Confirme a nova senha">
-            <EntradaSenha autoComplete="new-password" required minLength={12} value={f.confirma} onChange={(e) => setF({ ...f, confirma: e.target.value })} />
+            <EntradaSenha autoComplete="new-password" required minLength={8} value={f.confirma} onChange={(e) => setF({ ...f, confirma: e.target.value })} />
           </Campo>
         </div>
         <div className="flex justify-end">

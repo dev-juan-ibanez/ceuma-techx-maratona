@@ -27,7 +27,7 @@ class UsuarioIn(BaseModel):
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+$")
     papel: Papel
     # Vazio = o sistema gera uma senha temporária (mostrada UMA vez ao admin).
-    senha: str | None = Field(default=None, min_length=12, max_length=256)
+    senha: str | None = Field(default=None, min_length=8, max_length=256)
 
     @field_validator("email")
     @classmethod

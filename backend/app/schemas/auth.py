@@ -13,7 +13,7 @@ class TokenOut(BaseModel):
 
 class AlterarSenhaIn(BaseModel):
     senha_atual: str = Field(min_length=1, max_length=256)
-    nova_senha: str = Field(min_length=12, max_length=256)
+    nova_senha: str = Field(min_length=8, max_length=256)
 
 
 class ResponsavelOut(BaseModel):

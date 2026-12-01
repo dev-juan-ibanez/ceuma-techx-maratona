@@ -29,8 +29,13 @@ from app.services.auditoria import consultar, registrar
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
+# Sem caracteres que se confundem ao ditar ou copiar à mão (0/O, 1/l/I).
+_ALFABETO_SENHA = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
 def _senha_temporaria() -> str:
-    return secrets.token_urlsafe(12)  # ~16 caracteres aleatórios
+    """10 caracteres aleatórios (~58 bits): curta para digitar, e o login tem limite de tentativas."""
+    return "".join(secrets.choice(_ALFABETO_SENHA) for _ in range(10))
 
 
 def _out(db: DB, u: Professor) -> UsuarioOut:

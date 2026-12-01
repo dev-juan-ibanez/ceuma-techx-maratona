@@ -111,7 +111,7 @@ def test_admin_cria_monitor_vincula_e_desativa(client, equipe):
     )
     assert r.status_code == 201
     novo, senha = r.json()["usuario"], r.json()["senha_temporaria"]
-    assert novo["email"] == "nova@x.com" and len(senha) >= 12
+    assert novo["email"] == "nova@x.com" and len(senha) == 10
     assert (
         client.post(
             "/api/admin/usuarios", json={"nome": "Outra Pessoa", "email": "nova@x.com", "papel": "monitor"}, headers=a
@@ -293,3 +293,20 @@ def test_periodo_vai_de_1_a_10(client, equipe):
     sala, _ = preparar_sala(client, equipe["p1"])
     assert entrar(client, sala, periodo=11).status_code == 422
     assert entrar(client, sala, ra="2", periodo=10).status_code in (200, 201)
+
+
+def test_senha_tem_minimo_de_8_e_temporaria_curta(client, equipe):
+    h = equipe["p2"]
+    r = client.post("/api/auth/senha", json={"senha_atual": "senha-p2-segura", "nova_senha": "1234567"}, headers=h)
+    assert r.status_code == 422
+    r = client.post("/api/auth/senha", json={"senha_atual": "senha-p2-segura", "nova_senha": "abc12345"}, headers=h)
+    assert r.status_code in (200, 204), r.text
+    login(client, "p2@x.com", "abc12345")
+    novo = client.post(
+        "/api/admin/usuarios",
+        json={"nome": "Nova", "email": "nova@x.com", "papel": "professor"},
+        headers=equipe["admin"],
+    ).json()
+    temp = novo["senha_temporaria"]
+    assert len(temp) == 10 and not set(temp) & set("0O1lI")
+    login(client, "nova@x.com", temp)

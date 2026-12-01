@@ -18,8 +18,8 @@ if __name__ == "__main__":
     print(f"Criando usuário com papel: {papel.value}")
     nome = input("Nome: ").strip()
     email = input("E-mail: ").strip().lower()
-    senha = getpass.getpass("Senha (mín. 12 caracteres): ")
-    if len(senha) < 12:
+    senha = getpass.getpass("Senha (mín. 8 caracteres): ")
+    if len(senha) < 8:
         raise SystemExit("Senha muito curta.")
     if senha != getpass.getpass("Confirme a senha: "):
         raise SystemExit("As senhas não conferem.")
