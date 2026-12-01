@@ -2,7 +2,7 @@
 
 import { type FormEvent, useContext, useState } from "react";
 
-import { Alerta, Botao, Campo, Cartao, Entrada } from "@/components/ui";
+import { Alerta, Botao, Campo, Cartao, Entrada, EntradaSenha } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { AtualizarEquipeContext, useEquipe, type UsuarioEquipe } from "@/lib/equipe";
 
@@ -63,7 +63,7 @@ function Dados() {
         </Campo>
         {trocandoEmail && (
           <Campo rotulo="Senha atual" dica="Por segurança, trocar o e-mail exige a sua senha.">
-            <Entrada type="password" required autoComplete="current-password" value={f.senha} onChange={(e) => setF({ ...f, senha: e.target.value })} />
+            <EntradaSenha required autoComplete="current-password" value={f.senha} onChange={(e) => setF({ ...f, senha: e.target.value })} />
           </Campo>
         )}
         <div className="flex justify-end">
@@ -103,14 +103,14 @@ function Senha() {
         <h2 className="font-semibold">Senha</h2>
         {msg && <Alerta tipo={msg.tipo}>{msg.texto}</Alerta>}
         <Campo rotulo="Senha atual">
-          <Entrada type="password" autoComplete="current-password" required value={f.atual} onChange={(e) => setF({ ...f, atual: e.target.value })} />
+          <EntradaSenha autoComplete="current-password" required value={f.atual} onChange={(e) => setF({ ...f, atual: e.target.value })} />
         </Campo>
         <div className="grid gap-3 sm:grid-cols-2">
           <Campo rotulo="Nova senha" dica="Mínimo de 12 caracteres.">
-            <Entrada type="password" autoComplete="new-password" required minLength={12} value={f.nova} onChange={(e) => setF({ ...f, nova: e.target.value })} />
+            <EntradaSenha autoComplete="new-password" required minLength={12} value={f.nova} onChange={(e) => setF({ ...f, nova: e.target.value })} />
           </Campo>
           <Campo rotulo="Confirme a nova senha">
-            <Entrada type="password" autoComplete="new-password" required minLength={12} value={f.confirma} onChange={(e) => setF({ ...f, confirma: e.target.value })} />
+            <EntradaSenha autoComplete="new-password" required minLength={12} value={f.confirma} onChange={(e) => setF({ ...f, confirma: e.target.value })} />
           </Campo>
         </div>
         <div className="flex justify-end">

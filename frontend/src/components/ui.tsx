@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
+import { type ComponentProps, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes, useState } from "react";
 
 import { FAIXA, SITUACAO, STATUS } from "@/lib/format";
 import type { Faixa, SituacaoSala, Status } from "@/lib/types";
@@ -56,6 +56,38 @@ const estiloEntrada =
 
 export function Entrada({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={juntar(estiloEntrada, className)} />;
+}
+
+/** Campo de senha com o "olhinho" para mostrar/ocultar o que foi digitado. */
+export function EntradaSenha({ className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const [visivel, setVisivel] = useState(false);
+  return (
+    <div className="relative">
+      <input {...props} type={visivel ? "text" : "password"} className={juntar(estiloEntrada, "pr-10", className)} />
+      <button
+        type="button"
+        onClick={() => setVisivel((v) => !v)}
+        aria-label={visivel ? "Ocultar senha" : "Mostrar senha"}
+        aria-pressed={visivel}
+        title={visivel ? "Ocultar senha" : "Mostrar senha"}
+        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-md text-slate-400 hover:text-slate-700 focus-visible:text-sky-700 focus-visible:outline-none"
+      >
+        {visivel ? (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden="true">
+            <path d="M10.7 5.1A10.4 10.4 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2" />
+            <path d="M6.6 6.6C3.7 8.5 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6" />
+            <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+            <path d="m2 2 20 20" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden="true">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        )}
+      </button>
+    </div>
+  );
 }
 
 export function AreaTexto({ className, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement>) {

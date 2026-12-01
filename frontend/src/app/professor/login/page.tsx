@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
 
-import { Alerta, Botao, Campo, Entrada } from "@/components/ui";
+import { Alerta, Botao, Campo, Entrada, EntradaSenha } from "@/components/ui";
 import { api, ApiError, sessao } from "@/lib/api";
 
 export default function LoginProfessor() {
@@ -43,7 +43,7 @@ export default function LoginProfessor() {
           <Entrada type="email" autoComplete="username" required autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
         </Campo>
         <Campo rotulo="Senha">
-          <Entrada type="password" autoComplete="current-password" required value={senha} onChange={(e) => setSenha(e.target.value)} />
+          <EntradaSenha autoComplete="current-password" required value={senha} onChange={(e) => setSenha(e.target.value)} />
         </Campo>
         <Botao type="submit" carregando={enviando} className="w-full">
           Entrar
