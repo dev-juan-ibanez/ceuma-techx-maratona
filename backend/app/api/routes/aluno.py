@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import DB, AlunoAtual, AlunoMesmoBloqueado, Judge
 from app.core.config import get_settings
+from app.core.geo import conferir_local
 from app.core.nota import calcular_nota
 from app.core.offline import PacoteInvalido, assinar_ancora
 from app.core.ratelimit import exigir_dentro_do_limite, falhas_entrar_ip, falhas_reentrada, ip_do_cliente
@@ -251,7 +252,26 @@ def verificar_sala(dados: CredenciaisSalaIn, request: Request, db: DB) -> SalaPu
         abre_em=sala.abre_em,
         aceita_entrada=sala.aceita_entrada(),
         cursos=sala.cursos,
+        exige_localizacao=sala.exige_localizacao,
+        geo_raio_m=sala.geo_raio_m if sala.exige_localizacao else None,
+        geo_descricao=sala.geo_descricao if sala.exige_localizacao else None,
     )
+
+
+def _exigir_local_da_prova(sala: Sala, dados: EntrarSalaIn) -> None:
+    """Sala com local definido: só entra (ou reentra) quem mandou uma posição dentro da área."""
+    if not sala.exige_localizacao:
+        return
+    loc = dados.localizacao
+    if loc is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Esta maratona exige a sua localização. Permita o acesso à localização no navegador e tente de novo.",
+        )
+    erro = conferir_local(sala.geo_lat, sala.geo_lng, sala.geo_raio_m, loc.lat, loc.lng, loc.precisao_m)
+    if erro:
+        log.info("Entrada recusada pelo local na sala %s (RA %s)", sala.id, dados.ra)
+        raise HTTPException(status.HTTP_403_FORBIDDEN, erro)
 
 
 @router.post("/salas/entrar", response_model=EntrarSalaOut, status_code=status.HTTP_201_CREATED)
@@ -263,6 +283,7 @@ def entrar_na_sala(dados: EntrarSalaIn, request: Request, db: DB) -> EntrarSalaO
     _exigir_questoes_se_em_andamento(db, sala)
     if dados.curso not in sala.cursos:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Escolha um dos cursos da lista")
+    _exigir_local_da_prova(sala, dados)
 
     token, token_hash = gerar_token_aluno()
     ra = dados.ra.upper()
@@ -360,6 +381,7 @@ def obter_prova(aluno: AlunoMesmoBloqueado, db: DB) -> ProvaOut:
         ra=aluno.ra,
         finalizado_em=como_utc(aluno.finalizado_em) if aluno.finalizado_em else None,
         encerrado_pela_equipe=aluno.encerrado_pela_equipe,
+        motivo_encerramento=aluno.motivo_encerramento if aluno.encerrado_pela_equipe else None,
         progresso=progresso,
         nota=calcular_nota(
             sum(p.aceita for p in progresso if not p.aquecimento), sum(not p.aquecimento for p in progresso)

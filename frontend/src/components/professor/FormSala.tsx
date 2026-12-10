@@ -3,6 +3,7 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 
 import { Alerta, Botao, Campo, Entrada } from "@/components/ui";
+import CampoLocal, { localDaSala, localParaApi } from "@/components/professor/CampoLocal";
 import SeletorResponsavel, { responsavelPadrao } from "@/components/professor/SeletorResponsavel";
 import { api, ApiError } from "@/lib/api";
 import { useEquipe } from "@/lib/equipe";
@@ -37,6 +38,7 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
     ativa: sala?.ativa ?? true,
     cursos: base?.cursos ?? [...CURSOS_PADRAO],
   }));
+  const [local, setLocal] = useState(() => localDaSala(base));
   const [novoCurso, setNovoCurso] = useState("");
   const eu = useEquipe();
   const [responsavel, setResponsavel] = useState<number | null>(() => responsavelPadrao(eu));
@@ -60,9 +62,15 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
       setErro("Escolha ao menos uma questão para publicar, ou salve como rascunho.");
       return;
     }
+    const geo = localParaApi(local);
+    if (typeof geo === "string") {
+      setErro(geo);
+      return;
+    }
     setSalvando(true);
     setErro(null);
     const corpo = {
+      ...geo,
       nome: f.nome,
       inicio_em: deInputLocal(f.inicio_em),
       duracao_minutos: Number(f.duracao_minutos),
@@ -215,6 +223,7 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
           </Botao>
         </div>
       </fieldset>
+      <CampoLocal valor={local} onChange={setLocal} />
       {antesDosBotoes}
       <div className="flex justify-end gap-2">
         {onCancelar && (

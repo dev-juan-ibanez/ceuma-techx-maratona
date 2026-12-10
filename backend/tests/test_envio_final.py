@@ -187,7 +187,7 @@ def test_professor_ou_monitor_encerra_a_prova_de_um_aluno_bloqueado(client):
     url = f"/api/professor/salas/{sala['id']}/alunos/{rui['aluno_id']}"
     client.post(f"{url}/bloquear", headers=h, json={"motivo": "Celular na mesa"})
 
-    r = client.post(f"{url}/encerrar", headers=h)
+    r = client.post(f"{url}/encerrar", headers=h, json={"motivo": "Excesso de infrações"})
     assert r.status_code == 200 and r.json()["enviados"] == 1
     assert _envios(rui["aluno_id"]) == [(q1["id"], 1, "accepted", "automatico")]
     with SessionLocal() as db:
@@ -196,6 +196,6 @@ def test_professor_ou_monitor_encerra_a_prova_de_um_aluno_bloqueado(client):
     prova = client.get("/api/aluno/prova", headers={"Authorization": f"Bearer {rui['token']}"}).json()
     assert prova["finalizado_em"] and prova["encerrado_pela_equipe"]
     # não encerra duas vezes, e o fim do tempo não envia de novo
-    assert client.post(f"{url}/encerrar", headers=h).status_code == 409
+    assert client.post(f"{url}/encerrar", headers=h, json={"motivo": "Excesso de infrações"}).status_code == 409
     _terminar(sala["id"])
     assert _rodar() == {sala["id"]: 0}

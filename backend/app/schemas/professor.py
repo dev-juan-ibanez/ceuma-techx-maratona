@@ -148,6 +148,15 @@ def _validar_cursos(v: list[str] | None) -> list[str] | None:
     return limpos
 
 
+def _validar_geo(dados):
+    """Local da prova: latitude, longitude e raio vêm juntos (ou nenhum, para desligar)."""
+    trio = (dados.geo_lat, dados.geo_lng, dados.geo_raio_m)
+    informados = [v is not None for v in trio]
+    if any(informados) and not all(informados):
+        raise ValueError("Para limitar pelo local, informe latitude, longitude e raio")
+    return dados
+
+
 class SalaIn(BaseModel):
     nome: str = Field(min_length=1, max_length=120)
     inicio_em: datetime
@@ -160,11 +169,17 @@ class SalaIn(BaseModel):
     primeira_aquecimento: bool = True
     cursos: list[str] = Field(default_factory=lambda: list(CURSOS_PADRAO), max_length=30)
     rascunho: bool = False  # em preparação: invisível para os alunos até publicar
+    # Local da prova (opcional): latitude, longitude e raio em metros. Os três juntos ou nenhum.
+    geo_lat: float | None = Field(default=None, ge=-90, le=90)
+    geo_lng: float | None = Field(default=None, ge=-180, le=180)
+    geo_raio_m: int | None = Field(default=None, ge=20, le=5000)
+    geo_descricao: str | None = Field(default=None, max_length=200)
     professor_id: int | None = None  # responsável (admin/monitor de vários professores escolhem)
     # Questões da prova já na criação (na ordem). Vazio = escolher depois, na página da sala.
     questao_ids: list[int] = Field(default_factory=list, max_length=50)
 
     _cursos = field_validator("cursos")(classmethod(lambda cls, v: _validar_cursos(v)))
+    _geo = model_validator(mode="after")(lambda self: _validar_geo(self))
 
     @field_validator("inicio_em")
     @classmethod
@@ -186,6 +201,11 @@ class SalaPatch(BaseModel):
     primeira_aquecimento: bool | None = None
     cursos: list[str] | None = Field(default=None, max_length=30)
     rascunho: bool | None = None
+    # Local da prova (opcional): latitude, longitude e raio em metros. Os três juntos ou nenhum.
+    geo_lat: float | None = Field(default=None, ge=-90, le=90)
+    geo_lng: float | None = Field(default=None, ge=-180, le=180)
+    geo_raio_m: int | None = Field(default=None, ge=20, le=5000)
+    geo_descricao: str | None = Field(default=None, max_length=200)
 
     _cursos = field_validator("cursos")(classmethod(lambda cls, v: _validar_cursos(v)))
 
@@ -222,6 +242,10 @@ class SalaOut(BaseModel):
     encerrada_em: datetime | None
     cursos: list[str]
     rascunho: bool
+    geo_lat: float | None = None
+    geo_lng: float | None = None
+    geo_raio_m: int | None = None
+    geo_descricao: str | None = None
     professor_id: int
     professor_nome: str
     criado_em: datetime | None = None
@@ -252,6 +276,13 @@ class AlunoPainelOut(BaseModel):
     pausado: bool
     bloqueado: bool
     motivo_bloqueio: str | None = None
+    encerrado_pela_equipe: bool = False
+    motivo_encerramento: str | None = None
+    zerado: bool = False
+    nota_professor: float | None = None
+    nota_professor_obs: str | None = None
+    nota_professor_por: str | None = None
+    nota_professor_em: datetime | None = None
     reentrada_liberada: bool
     total_infracoes: int
     resolvidas: int
@@ -290,6 +321,8 @@ class PlacarLinhaOut(BaseModel):
     faixa_preta: bool = False
     resolvidas: int
     nota: float
+    nota_professor: float | None = None
+    zerado: bool = False
     penalidade_s: int
     questoes: list[PlacarQuestaoOut]
 
@@ -313,9 +346,12 @@ class SubmissaoProfOut(BaseModel):
 
 
 class BloquearAlunoIn(BaseModel):
-    """Justificativa obrigatória do bloqueio manual (aparece para o aluno, no painel e na auditoria)."""
+    """Justificativa obrigatória do bloqueio manual (aparece para o aluno, no painel e na auditoria).
+
+    `zerar`: falta grave, a nota do professor vira 0 (com a justificativa como observação)."""
 
     motivo: str = Field(min_length=3, max_length=300)
+    zerar: bool = False
 
     @field_validator("motivo")
     @classmethod
@@ -324,3 +360,19 @@ class BloquearAlunoIn(BaseModel):
         if len(v) < 3:
             raise ValueError("Escreva a justificativa do bloqueio")
         return v
+
+
+class EncerrarAlunoIn(BloquearAlunoIn):
+    """Encerrar a prova de um aluno: justificativa obrigatória e, se grave, zerar a nota."""
+
+
+class NotaProfessorIn(BaseModel):
+    """Nota dada pela equipe depois de revisar os envios. None apaga a nota (volta a "não avaliado")."""
+
+    nota: float | None = Field(default=None, ge=0, le=10)
+    observacao: str = Field(default="", max_length=1000)
+
+    @field_validator("nota")
+    @classmethod
+    def _uma_casa(cls, v: float | None) -> float | None:
+        return None if v is None else round(v, 2)

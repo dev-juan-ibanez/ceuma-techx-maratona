@@ -1,12 +1,120 @@
 "use client";
 
-import { useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { Modal } from "@/components/Modal";
-import { Alerta, Carregando, SeloStatus } from "@/components/ui";
-import { hms, plural } from "@/lib/format";
-import type { Sala, SubmissaoProf } from "@/lib/types";
+import { Alerta, AreaTexto, Botao, Carregando, SeloStatus } from "@/components/ui";
+import { api, ApiError } from "@/lib/api";
+import { dataHora, formatarNota, hms, plural } from "@/lib/format";
+import type { AlunoPainel, Sala, SubmissaoProf } from "@/lib/types";
 import { useDados } from "@/lib/useDados";
+
+/**
+ * Avaliação da equipe (professor ou monitor): nota de 0 a 10 e observação, dada depois de revisar
+ * os envios. Fica no topo da janela de envios do aluno.
+ */
+function Avaliacao({ sala, alunoId, onSalvo }: { sala: Sala; alunoId: number; onSalvo?: () => void }) {
+  const { dados: alunos, recarregar } = useDados<AlunoPainel[]>(`/professor/salas/${sala.id}/alunos`);
+  const atual = alunos?.find((x) => x.id === alunoId);
+  const [nota, setNota] = useState("");
+  const [obs, setObs] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const [msg, setMsg] = useState<{ tipo: "erro" | "sucesso"; texto: string } | null>(null);
+
+  // Preenche com o que já está salvo quando os dados chegam.
+  const chave = atual ? `${atual.id}:${atual.nota_professor}:${atual.nota_professor_obs}` : "";
+  useEffect(() => {
+    if (!atual) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carrega a avaliação salva
+    setNota(atual.nota_professor != null ? String(atual.nota_professor).replace(".", ",") : "");
+    setObs(atual.nota_professor_obs ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- só quando a avaliação salva muda
+  }, [chave]);
+
+  async function salvar(e: FormEvent, apagar = false) {
+    e.preventDefault();
+    const valor = apagar || nota.trim() === "" ? null : Number(nota.replace(",", "."));
+    if (valor !== null && (Number.isNaN(valor) || valor < 0 || valor > 10)) {
+      setMsg({ tipo: "erro", texto: "A nota vai de 0 a 10 (ex.: 7,5)." });
+      return;
+    }
+    setSalvando(true);
+    setMsg(null);
+    try {
+      await api("professor", `/professor/salas/${sala.id}/alunos/${alunoId}/nota`, {
+        method: "PUT",
+        body: { nota: valor, observacao: apagar ? "" : obs },
+      });
+      setMsg({ tipo: "sucesso", texto: valor === null ? "Nota apagada." : "Nota salva." });
+      await recarregar();
+      onSalvo?.();
+    } catch (err) {
+      setMsg({ tipo: "erro", texto: err instanceof ApiError ? err.message : "Erro ao salvar a nota" });
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  if (!atual) return null;
+  return (
+    <form
+      onSubmit={(e) => void salvar(e)}
+      className={`mb-4 rounded-lg p-4 ring-1 ${atual.zerado ? "bg-red-50 ring-red-200" : "bg-emerald-50/60 ring-emerald-200"}`}
+      aria-label="Avaliação do professor"
+    >
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold tracking-wide text-slate-600 uppercase">Nota do professor</span>
+          <input
+            inputMode="decimal"
+            aria-label="Nota do professor"
+            placeholder="0 a 10"
+            value={nota}
+            onChange={(e) => setNota(e.target.value.replace(/[^0-9.,]/g, "").slice(0, 5))}
+            className="w-24 rounded-md border border-slate-300 bg-white px-3 py-2 text-lg font-bold"
+          />
+        </label>
+        <label className="block min-w-64 flex-1">
+          <span className="mb-1 block text-xs font-semibold tracking-wide text-slate-600 uppercase">Observação</span>
+          <AreaTexto
+            rows={1}
+            maxLength={1000}
+            value={obs}
+            onChange={(e) => setObs(e.target.value)}
+            placeholder="Ex.: lógica correta na 5, faltou só o formato da saída"
+            aria-label="Observação da avaliação"
+            className="font-sans!"
+          />
+        </label>
+        <Botao type="submit" carregando={salvando}>
+          Salvar nota
+        </Botao>
+        {atual.nota_professor != null && (
+          <Botao type="button" variante="fantasma" disabled={salvando} onClick={(e) => void salvar(e, true)}>
+            Apagar nota
+          </Botao>
+        )}
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        Nota automática (questões aceitas): <strong>{formatarNota(atual.nota)}</strong>. A nota do professor é a que vai
+        para a exportação.
+        {atual.nota_professor_por && (
+          <>
+            {" "}
+            Última avaliação: {atual.nota_professor_por}
+            {atual.nota_professor_em ? `, ${dataHora(atual.nota_professor_em)}` : ""}.
+          </>
+        )}
+        {atual.zerado && <strong className="ml-1 text-red-700">Zerado por falta grave.</strong>}
+      </p>
+      {msg && (
+        <div className="mt-2">
+          <Alerta tipo={msg.tipo}>{msg.texto}</Alerta>
+        </div>
+      )}
+    </form>
+  );
+}
 
 const ORIGEM: Record<
   SubmissaoProf["origem"],
@@ -19,7 +127,8 @@ const ORIGEM: Record<
 };
 
 /**
- * Envios de UM aluno, organizados por questão (aberto ao clicar no placar).
+ * Envios de UM aluno, organizados por questão (aberto ao clicar no aluno, no painel ou no placar),
+ * com a avaliação da equipe no topo.
  * À esquerda, as questões com a situação de cada uma; à direita, as tentativas da questão escolhida,
  * da primeira para a última, com o código e o erro.
  */
@@ -27,11 +136,14 @@ export default function EnviosDoAluno({
   sala,
   aluno,
   questaoInicial,
+  onAvaliado,
   onFechar,
 }: {
   sala: Sala;
   aluno: { id: number; nome: string; ra: string };
   questaoInicial?: number; // questao_id
+  /** Depois de salvar a nota (ex.: recarregar a tabela do painel). */
+  onAvaliado?: () => void;
   onFechar: () => void;
 }) {
   const { dados: envios, erro } = useDados<SubmissaoProf[]>(
@@ -72,6 +184,7 @@ export default function EnviosDoAluno({
         {plural(aceitas, "questão resolvida", "questões resolvidas")} de{" "}
         {valem.length}
       </p>
+      <Avaliacao sala={sala} alunoId={aluno.id} onSalvo={onAvaliado} />
       {erro && <Alerta>{erro}</Alerta>}
       {!envios ? (
         <Carregando />

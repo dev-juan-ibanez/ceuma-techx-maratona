@@ -95,6 +95,8 @@ def montar_placar(db: Session, sala: Sala) -> list[PlacarLinhaOut]:
             faixa_preta=a.faixa_preta,
             resolvidas=r,
             nota=calcular_nota(r, sala.total_que_vale),
+            nota_professor=a.nota_professor,
+            zerado=a.zerado,
             penalidade_s=p,
             questoes=cols,
         )
@@ -191,6 +193,91 @@ def gerar_csv_submissoes(db: Session, sala: Sala) -> bytes:
     )
 
 
+def _num(v: float | None) -> str:
+    """Número com vírgula decimal (Excel pt-BR); vazio quando não há valor."""
+    return "" if v is None else f"{v:.1f}".replace(".", ",")
+
+
+def situacao_aluno(a: Aluno, sala: Sala) -> str:
+    """Situação final/atual do aluno, em português (painel, CSV e PDF)."""
+    from app.models.enums import SituacaoSala
+
+    if a.encerrado_pela_equipe:
+        return "Encerrada pela equipe"
+    if a.finalizado_em:
+        return "Finalizou"
+    if sala.situacao() is SituacaoSala.ENCERRADA:
+        return "Bloqueado até o fim" if a.bloqueado else "Encerrada no fim do tempo"
+    if a.bloqueado:
+        return "Bloqueado"
+    if a.pausado:
+        return "Pausado"
+    return "Fazendo a prova"
+
+
+# Colunas que o professor pode escolher na exportação (na ordem em que saem no arquivo).
+COLUNAS_EXPORTACAO: dict[str, str] = {
+    "posicao": "Posição",
+    "nome": "Nome",
+    "ra": "RA",
+    "curso": "Curso",
+    "periodo": "Período",
+    "faixa": "Faixa",
+    "resolvidas": "Resolvidas",
+    "total": "Total de questões",
+    "nota_automatica": "Nota automática",
+    "nota_professor": "Nota do professor",
+    "observacao": "Observação do professor",
+    "avaliado_por": "Avaliado por",
+    "zerado": "Zerado",
+    "situacao": "Situação",
+    "motivo": "Motivo (bloqueio/encerramento)",
+    "penalidade": "Penalidade",
+    "infracoes": "Infrações",
+    "envios": "Envios",
+}
+
+
+def gerar_csv_exportacao(db: Session, sala: Sala, colunas: list[str], ordem: str = "classificacao") -> bytes:
+    """CSV de uma linha por aluno com as colunas escolhidas. ordem: "classificacao" ou "nome"."""
+    escolhidas = [c for c in COLUNAS_EXPORTACAO if c in colunas] or list(COLUNAS_EXPORTACAO)
+    alunos = {a.id: a for a in db.scalars(select(Aluno).where(Aluno.sala_id == sala.id))}
+    n_infracoes: dict[int, int] = defaultdict(int)
+    for (aid,) in db.execute(select(Infracao.aluno_id).join(Aluno).where(Aluno.sala_id == sala.id)):
+        n_infracoes[aid] += 1
+    n_envios: dict[int, int] = defaultdict(int)
+    for (aid,) in db.execute(select(Submissao.aluno_id).where(Submissao.sala_id == sala.id)):
+        n_envios[aid] += 1
+    placar = montar_placar(db, sala)
+    if ordem == "nome":
+        placar.sort(key=lambda linha: linha.nome_completo.lower())
+    linhas = []
+    for linha in placar:
+        a = alunos[linha.aluno_id]
+        valores = {
+            "posicao": linha.posicao,
+            "nome": a.nome_completo,
+            "ra": a.ra,
+            "curso": a.curso,
+            "periodo": a.periodo,
+            "faixa": rotulo_faixa(a.faixa, a.faixa_preta),
+            "resolvidas": linha.resolvidas,
+            "total": sala.total_que_vale,
+            "nota_automatica": _num(linha.nota),
+            "nota_professor": _num(a.nota_professor),
+            "observacao": a.nota_professor_obs or "",
+            "avaliado_por": a.nota_professor_por or "",
+            "zerado": "Sim" if a.zerado else "Não",
+            "situacao": situacao_aluno(a, sala),
+            "motivo": a.motivo_encerramento or a.motivo_bloqueio or "",
+            "penalidade": hms(linha.penalidade_s),
+            "infracoes": n_infracoes[a.id],
+            "envios": n_envios[a.id],
+        }
+        linhas.append([valores[c] for c in escolhidas])
+    return _csv([COLUNAS_EXPORTACAO[c] for c in escolhidas], linhas)
+
+
 def gerar_csv_notas(db: Session, sala: Sala) -> bytes:
     """Uma linha por aluno, na ordem da classificação, com a nota final (0 a 10, passos de 0,5)."""
     alunos = {a.id: a for a in db.scalars(select(Aluno).where(Aluno.sala_id == sala.id))}
@@ -208,8 +295,10 @@ def gerar_csv_notas(db: Session, sala: Sala) -> bytes:
                 linha.resolvidas,
                 sala.total_que_vale,
                 f"{linha.nota:.1f}".replace(".", ","),  # vírgula decimal: Excel pt-BR
+                _num(a.nota_professor),
+                a.nota_professor_obs or "",
                 hms(linha.penalidade_s),
-                "Sim" if a.finalizado_em else "Não",
+                situacao_aluno(a, sala),
             ]
         )
     return _csv(
@@ -222,9 +311,11 @@ def gerar_csv_notas(db: Session, sala: Sala) -> bytes:
             "Faixa",
             "Resolvidas",
             "Total",
-            "Nota",
+            "Nota automática",
+            "Nota do professor",
+            "Observação do professor",
             "Penalidade",
-            "Finalizou",
+            "Situação",
         ],
         linhas,
     )
@@ -306,8 +397,9 @@ def gerar_pdf(db: Session, sala: Sala) -> bytes:
     pdf.set_font("Helvetica", "B", 12)
     pdf.cell(0, 8, "Classificação", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("Helvetica", "B", 8)
-    larguras = [10, 62, 22, 16, 14, 20, 46]
-    for w, t in zip(larguras, ["#", "Nome", "RA", "Resolv.", "Nota", "Penalid.", "Questões"], strict=False):
+    larguras = [9, 56, 18, 14, 14, 16, 18, 45]
+    cabecalho = ["#", "Nome", "RA", "Resolv.", "Nota", "N. prof.", "Penalid.", "Questões"]
+    for w, t in zip(larguras, cabecalho, strict=False):
         pdf.cell(w, 6, t, border=1)
     pdf.ln()
     pdf.set_font("Helvetica", "", 8)
@@ -317,10 +409,11 @@ def gerar_pdf(db: Session, sala: Sala) -> bytes:
             larguras,
             [
                 str(linha.posicao),
-                linha.nome_completo[:38],
+                linha.nome_completo[:34],
                 linha.ra,
                 str(linha.resolvidas),
                 f"{linha.nota:.1f}".replace(".", ","),
+                (_num(linha.nota_professor) or "-") + (" Z" if linha.zerado else ""),
                 hms(linha.penalidade_s),
                 qs,
             ],
@@ -349,6 +442,21 @@ def gerar_pdf(db: Session, sala: Sala) -> bytes:
             new_x=XPos.LMARGIN,
             new_y=YPos.NEXT,
         )
+        pdf.cell(0, 5, _latin1(f"Situação: {situacao_aluno(a, sala)}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        motivo = a.motivo_encerramento or (a.motivo_bloqueio if a.bloqueado else None)
+        if motivo:
+            pdf.multi_cell(0, 5, _latin1(f"Motivo: {motivo}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        if a.nota_professor is not None:
+            pdf.set_font("Helvetica", "B", 9)
+            texto = f"Nota do professor: {_num(a.nota_professor)}" + (" (ZERADO)" if a.zerado else "")
+            if a.nota_professor_por:
+                texto += f"  |  por {a.nota_professor_por}"
+            pdf.cell(0, 5, _latin1(texto), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.set_font("Helvetica", "", 9)
+            if a.nota_professor_obs:
+                pdf.multi_cell(
+                    0, 5, _latin1(f"Observação: {a.nota_professor_obs}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT
+                )
         if infr_por_aluno.get(a.id):
             resumo = ", ".join(
                 f"{INFRACAO_PT[i.tipo]} ({como_utc(i.criado_em).strftime('%H:%M:%S')})" for i in infr_por_aluno[a.id]

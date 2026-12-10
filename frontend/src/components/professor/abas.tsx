@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { Fragment, useState } from "react";
 
-import { useConfirmar } from "@/components/Modal";
 import EnviosDoAluno from "@/components/professor/EnviosDoAluno";
-import ModalBloquear from "@/components/professor/ModalBloquear";
+import ExportacaoPersonalizada from "@/components/professor/ExportacaoPersonalizada";
+import ModalJustificativa from "@/components/professor/ModalJustificativa";
 import {
   Alerta,
   Botao,
@@ -64,47 +64,36 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
     expira_em: string;
     aluno: string;
   } | null>(null);
-  const { confirmar, modalConfirmacao } = useConfirmar();
-  const [bloqueando, setBloqueando] = useState<AlunoPainel | null>(null);
+  // Ação com justificativa em andamento (bloquear ou encerrar a prova de um aluno).
+  const [justificando, setJustificando] = useState<{ aluno: AlunoPainel; acao: "bloquear" | "encerrar" } | null>(null);
+  // Envios do aluno (com o código de cada tentativa) e a avaliação da equipe.
+  const [vendo, setVendo] = useState<AlunoPainel | null>(null);
   // Maratona encerrada: as ações sobre os alunos ficam bloqueadas (reabrir a prova libera).
   const encerrada = sala.situacao === "encerrada";
 
-  async function encerrarDoAluno(a: AlunoPainel) {
-    const ok = await confirmar({
-      titulo: `Encerrar a prova de ${a.nome_completo}?`,
-      mensagem: (
-        <>
-          A prova deste aluno termina agora. O <b>último código salvo</b> de
-          cada questão não resolvida será enviado automaticamente
-          {a.bloqueado ? " e ele sai do bloqueio para ver o resultado" : ""}.{" "}
-          <b>Isso não pode ser desfeito.</b>
-        </>
-      ),
-      confirmar: "Encerrar prova do aluno",
-      perigo: true,
+  async function encerrarDoAluno(a: AlunoPainel, motivo: string, zerar: boolean) {
+    const r = await api<{ enviados: number }>("professor", `/professor/salas/${sala.id}/alunos/${a.id}/encerrar`, {
+      method: "POST",
+      body: { motivo, zerar },
     });
-    if (!ok) return;
+    setJustificando(null);
     setAcaoErro(null);
-    try {
-      const r = await api<{ enviados: number }>(
-        "professor",
-        `/professor/salas/${sala.id}/alunos/${a.id}/encerrar`,
-        { method: "POST" },
-      );
-      setAcaoOk(
-        `Prova de ${a.nome_completo} encerrada. ${plural(r.enviados, "código enviado", "códigos enviados")} automaticamente.`,
-      );
-      await recarregar();
-    } catch (err) {
-      setAcaoErro(err instanceof ApiError ? err.message : "Erro");
-    }
+    setAcaoOk(
+      `Prova de ${a.nome_completo} encerrada${zerar ? " e nota zerada" : ""}. ${plural(r.enviados, "código enviado", "códigos enviados")} automaticamente.`,
+    );
+    await recarregar();
   }
 
-  async function bloquear(a: AlunoPainel, motivo: string) {
-    await api("professor", `/professor/salas/${sala.id}/alunos/${a.id}/bloquear`, { method: "POST", body: { motivo } });
-    setBloqueando(null);
+  async function bloquear(a: AlunoPainel, motivo: string, zerar: boolean) {
+    await api("professor", `/professor/salas/${sala.id}/alunos/${a.id}/bloquear`, {
+      method: "POST",
+      body: { motivo, zerar },
+    });
+    setJustificando(null);
     setAcaoErro(null);
-    setAcaoOk(`${a.nome_completo} foi bloqueado. A tela dele muda em até 5 s e mostra a justificativa.`);
+    setAcaoOk(
+      `${a.nome_completo} foi bloqueado${zerar ? " e teve a nota zerada" : ""}. A tela dele muda em até 5 s e mostra a justificativa.`,
+    );
     await recarregar();
   }
 
@@ -202,7 +191,8 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
             <th className={th}>Curso / Período</th>
             <th className={th}>Faixa</th>
             <th className={th}>Resolvidas</th>
-            <th className={th}>Nota</th>
+            <th className={th} title="Calculada pelas questões aceitas">Nota auto.</th>
+            <th className={th} title="Nota dada pela equipe depois de revisar os envios">Nota prof.</th>
             <th className={th}>Envios</th>
             <th className={th}>Infrações</th>
             <th className={th}>Situação</th>
@@ -222,7 +212,14 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
                   className={`mr-2 inline-block h-2 w-2 rounded-full ${a.online ? "bg-emerald-500" : "bg-slate-300"}`}
                   title={a.online ? "online" : "offline"}
                 />
-                {a.nome_completo}
+                <button
+                  type="button"
+                  onClick={() => setVendo(a)}
+                  title="Ver os envios (com o código de cada tentativa) e avaliar"
+                  className="text-left font-medium text-sky-800 hover:underline"
+                >
+                  {a.nome_completo}
+                </button>
               </td>
               <td className={`${td} font-mono`}>{a.ra}</td>
               <td className={td}>
@@ -233,6 +230,23 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
               </td>
               <td className={`${td} font-semibold`}>{a.resolvidas}</td>
               <td className={`${td} font-bold`}>{formatarNota(a.nota)}</td>
+              <td className={td}>
+                <button
+                  type="button"
+                  onClick={() => setVendo(a)}
+                  title={a.nota_professor_obs ?? "Avaliar os envios deste aluno"}
+                  className={`rounded px-2 py-0.5 text-sm font-bold ring-1 ${
+                    a.zerado
+                      ? "bg-red-100 text-red-800 ring-red-300"
+                      : a.nota_professor != null
+                        ? "bg-emerald-50 text-emerald-800 ring-emerald-200"
+                        : "font-normal text-slate-400 ring-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  {a.nota_professor != null ? formatarNota(a.nota_professor) : "avaliar"}
+                  {a.zerado && <span className="ml-1 text-[10px] uppercase">zerado</span>}
+                </button>
+              </td>
               <td className={td}>{a.tentativas}</td>
               <td
                 className={`${td} ${a.total_infracoes ? "font-bold text-red-700" : ""}`}
@@ -240,9 +254,18 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
                 {a.total_infracoes}
               </td>
               <td className={td}>
-                {a.bloqueado ? (
+                {a.encerrado_pela_equipe ? (
                   <>
-                    <span className="font-semibold text-red-700">Bloqueado</span>
+                    <span className="font-semibold text-red-700">Encerrada pela equipe</span>
+                    {a.motivo_encerramento && (
+                      <span className="block max-w-56 text-xs whitespace-normal text-slate-500" title={a.motivo_encerramento}>
+                        {a.motivo_encerramento}
+                      </span>
+                    )}
+                  </>
+                ) : a.bloqueado ? (
+                  <>
+                    <span className="font-semibold text-red-700">{encerrada ? "Bloqueado até o fim" : "Bloqueado"}</span>
                     {a.motivo_bloqueio && (
                       <span className="block max-w-56 text-xs whitespace-normal text-slate-500" title={a.motivo_bloqueio}>
                         {a.motivo_bloqueio}
@@ -255,6 +278,12 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
                     title={dataHora(a.finalizado_em)}
                   >
                     Finalizou ✓
+                  </span>
+                ) : encerrada ? (
+                  // A maratona acabou e ele não entregou: a prova foi fechada no fim do tempo
+                  // (o último código salvo de cada questão é enviado automaticamente).
+                  <span className="font-semibold text-slate-600" title="O último código salvo de cada questão foi enviado automaticamente">
+                    Encerrada no fim do tempo
                   </span>
                 ) : a.pausado ? (
                   "Pausado"
@@ -296,7 +325,7 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
                       className="px-2 py-1 text-xs"
                       disabled={encerrada || !!a.finalizado_em}
                       title={encerrada ? MOTIVO_ENCERRADA : a.finalizado_em ? "O aluno já finalizou a prova" : undefined}
-                      onClick={() => setBloqueando(a)}
+                      onClick={() => setJustificando({ aluno: a, acao: "bloquear" })}
                     >
                       Bloquear
                     </Botao>
@@ -319,7 +348,7 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
                       variante="fantasma"
                       className="px-2 py-1 text-xs text-red-600! hover:bg-red-50"
                       title="Termina a prova só deste aluno, enviando o último código salvo de cada questão"
-                      onClick={() => void encerrarDoAluno(a)}
+                      onClick={() => setJustificando({ aluno: a, acao: "encerrar" })}
                     >
                       Encerrar prova
                     </Botao>
@@ -330,12 +359,41 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
           ))}
         </tbody>
       </Tabela>
-      {modalConfirmacao}
-      {bloqueando && (
-        <ModalBloquear
-          nome={bloqueando.nome_completo}
-          onCancelar={() => setBloqueando(null)}
-          onConfirmar={(motivo) => bloquear(bloqueando, motivo)}
+      {justificando?.acao === "bloquear" && (
+        <ModalJustificativa
+          titulo={`Bloquear ${justificando.aluno.nome_completo}`}
+          descricao={
+            <>
+              O aluno sai da prova até alguém desbloquear. Se ninguém desbloquear, a prova dele é enviada e fechada no
+              fim do tempo. <strong>A justificativa aparece para o aluno</strong> e fica registrada na auditoria.
+            </>
+          }
+          rotuloConfirmar="Bloquear aluno"
+          onCancelar={() => setJustificando(null)}
+          onConfirmar={(motivo, zerar) => bloquear(justificando.aluno, motivo, zerar)}
+        />
+      )}
+      {justificando?.acao === "encerrar" && (
+        <ModalJustificativa
+          titulo={`Encerrar a prova de ${justificando.aluno.nome_completo}`}
+          descricao={
+            <>
+              A prova deste aluno termina agora. O <b>último código salvo</b> de cada questão não resolvida é enviado
+              automaticamente{justificando.aluno.bloqueado ? " e ele sai do bloqueio para ver o resultado" : ""}.{" "}
+              <b>Isso não pode ser desfeito.</b> A justificativa aparece para o aluno e fica na auditoria.
+            </>
+          }
+          rotuloConfirmar="Encerrar prova do aluno"
+          onCancelar={() => setJustificando(null)}
+          onConfirmar={(motivo, zerar) => encerrarDoAluno(justificando.aluno, motivo, zerar)}
+        />
+      )}
+      {vendo && (
+        <EnviosDoAluno
+          sala={sala}
+          aluno={{ id: vendo.id, nome: vendo.nome_completo, ra: vendo.ra }}
+          onAvaliado={() => void recarregar()}
+          onFechar={() => setVendo(null)}
         />
       )}
     </div>
@@ -771,7 +829,7 @@ export function AbaRelatorios({ sala }: { sala: Sala }) {
       caminho: "notas.csv",
       nome: `notas-${sala.codigo}.csv`,
       titulo: "Notas finais (CSV)",
-      desc: "Uma linha por aluno, na ordem da classificação: resolvidas, nota (0 a 10, de 0,5 em 0,5) e se finalizou.",
+      desc: "Uma linha por aluno, na ordem da classificação: resolvidas, nota automática, nota do professor e situação.",
     },
     {
       caminho: "relatorio.csv",
@@ -819,6 +877,7 @@ export function AbaRelatorios({ sala }: { sala: Sala }) {
           </div>
         ))}
       </div>
+      <ExportacaoPersonalizada sala={sala} />
     </div>
   );
 }

@@ -35,6 +35,16 @@ class SalaPublicaOut(BaseModel):
     abre_em: datetime  # a entrada é liberada 30 min antes do início
     aceita_entrada: bool
     cursos: list[str]
+    # A sala só aceita quem está no local da prova: o navegador pede a localização antes de entrar.
+    exige_localizacao: bool = False
+    geo_raio_m: int | None = None
+    geo_descricao: str | None = None
+
+
+class LocalizacaoIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    precisao_m: float = Field(default=0, ge=0, le=1_000_000)  # raio de incerteza informado pelo navegador
 
 
 class EntrarSalaIn(BaseModel):
@@ -47,6 +57,7 @@ class EntrarSalaIn(BaseModel):
     periodo: int = Field(ge=1, le=10)
     faixa: Faixa  # branca, amarela ou azul (exatamente uma)
     faixa_preta: bool = False  # adicional, marcada junto com uma das três
+    localizacao: LocalizacaoIn | None = None  # obrigatória quando a sala exige o local da prova
     # Só para quem já está cadastrado e trocou de computador: código de uso único dado pelo professor.
     codigo_reentrada: str | None = Field(default=None, min_length=6, max_length=6)
 
@@ -150,6 +161,7 @@ class ProvaOut(BaseModel):
     ra: str
     finalizado_em: datetime | None  # o aluno terminou (resolveu tudo / esgotou / entregou)
     encerrado_pela_equipe: bool = False  # a prova dele foi encerrada pelo professor/monitor
+    motivo_encerramento: str | None = None
     progresso: list[ProgressoQuestaoOut]  # resumo por questão (também após o fim)
     nota: float  # 0 a 10, passos de 0,5, arredondada para cima
     chave_offline: str

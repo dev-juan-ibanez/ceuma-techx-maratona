@@ -32,6 +32,10 @@ export interface SalaPublica {
   abre_em: string;
   aceita_entrada: boolean;
   cursos: string[];
+  /** Só entra quem estiver no local da prova (o navegador pede a localização). */
+  exige_localizacao?: boolean;
+  geo_raio_m?: number | null;
+  geo_descricao?: string | null;
 }
 
 export interface SessaoAluno {
@@ -87,6 +91,7 @@ export interface Prova {
   ancora: { em: string; assinatura: string };
   finalizado_em: string | null;
   encerrado_pela_equipe?: boolean;
+  motivo_encerramento?: string | null;
   progresso: ProgressoQuestao[];
   nota: number;
 }
@@ -196,6 +201,11 @@ export interface Sala {
   encerrada_em: string | null;
   cursos: string[];
   rascunho: boolean;
+  /** Local da prova (todos null = sem restrição). */
+  geo_lat?: number | null;
+  geo_lng?: number | null;
+  geo_raio_m?: number | null;
+  geo_descricao?: string | null;
   professor_id: number;
   professor_nome: string;
   criado_em?: string | null;
@@ -214,6 +224,15 @@ export interface AlunoPainel {
   pausado: boolean;
   bloqueado: boolean;
   motivo_bloqueio?: string | null;
+  encerrado_pela_equipe?: boolean;
+  motivo_encerramento?: string | null;
+  /** Zerado por falta grave (nota do professor = 0). */
+  zerado?: boolean;
+  /** Nota da equipe após revisar os envios (0 a 10). null = ainda não avaliado. */
+  nota_professor?: number | null;
+  nota_professor_obs?: string | null;
+  nota_professor_por?: string | null;
+  nota_professor_em?: string | null;
   reentrada_liberada: boolean;
   total_infracoes: number;
   resolvidas: number;
@@ -244,6 +263,8 @@ export interface PlacarLinha {
   faixa_preta?: boolean;
   resolvidas: number;
   nota: number;
+  nota_professor?: number | null;
+  zerado?: boolean;
   penalidade_s: number;
   questoes: { numero: number; aquecimento?: boolean; aceita: boolean; tentativas: number; segundos: number | null }[];
 }

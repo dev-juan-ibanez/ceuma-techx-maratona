@@ -111,6 +111,28 @@ export default function EntrarNaSala() {
     }
   }
 
+  /** Posição do navegador (salas que exigem o local da prova). Erro = mensagem para o aluno. */
+  function obterLocalizacao(): Promise<{ lat: number; lng: number; precisao_m: number }> {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) {
+        reject(new Error("Este navegador não informa a localização. Chame o professor."));
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, precisao_m: p.coords.accuracy }),
+        (err) =>
+          reject(
+            new Error(
+              err.code === err.PERMISSION_DENIED
+                ? "Esta maratona só pode ser feita no local da prova: permita a localização (no cadeado ao lado do endereço) e clique em Entrar de novo."
+                : "Não foi possível obter sua localização. Verifique se o Wi-Fi ou a localização do computador está ligado e tente de novo.",
+            ),
+          ),
+        { enableHighAccuracy: true, timeout: 20_000, maximumAge: 0 },
+      );
+    });
+  }
+
   async function entrar(e: FormEvent) {
     e.preventDefault();
     if (!/^\d{6}$/.test(form.ra)) return setErro("O RA deve ter exatamente 6 números.");
@@ -118,11 +140,22 @@ export default function EntrarNaSala() {
     if (!form.faixa) return setErro("Escolha sua faixa: branca, amarela ou azul.");
     setEnviando(true);
     setErro(null);
+    let localizacao = null;
+    if (sala?.exige_localizacao) {
+      try {
+        localizacao = await obterLocalizacao();
+      } catch (err) {
+        setErro((err as Error).message);
+        setEnviando(false);
+        return;
+      }
+    }
     try {
       const r = await api<EntrarSalaOut>(null, "/salas/entrar", {
         body: {
           codigo,
           senha,
+          localizacao,
           ...form,
           periodo: Number(form.periodo),
           codigo_reentrada: pedirReentrada && codigoReentrada.length === 6 ? codigoReentrada : null,
@@ -231,6 +264,18 @@ export default function EntrarNaSala() {
                 trocar
               </button>
             </div>
+            {sala.exige_localizacao && (
+              <div className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
+                📍 Esta maratona só pode ser feita no local da prova
+                {sala.geo_descricao ? (
+                  <>
+                    {" "}
+                    (<strong>{sala.geo_descricao}</strong>)
+                  </>
+                ) : null}
+                . Ao clicar em Entrar, <strong>permita o acesso à sua localização</strong>.
+              </div>
+            )}
             <Campo rotulo="Nome completo">
               <Entrada
                 required

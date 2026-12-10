@@ -1,31 +1,38 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { Modal } from "@/components/Modal";
 import { Alerta, AreaTexto, Botao } from "@/components/ui";
 
-const SUGESTOES = [
+export const SUGESTOES_MOTIVO = [
   "Usando o celular durante a prova",
   "Conversando com colega",
   "Consultando material não permitido",
   "Usando outro site ou programa",
+  "Excesso de infrações",
 ];
 
 /**
- * Bloqueio manual de um aluno: a justificativa é obrigatória.
- * Ela aparece na tela do aluno, no painel e na auditoria.
+ * Ação da equipe sobre um aluno que exige justificativa (bloquear, encerrar a prova).
+ * A justificativa aparece para o aluno, no painel e na auditoria. Se a falta for grave, a equipe
+ * pode zerar a nota (a nota do professor vira 0, com a justificativa como observação).
  */
-export default function ModalBloquear({
-  nome,
+export default function ModalJustificativa({
+  titulo,
+  descricao,
+  rotuloConfirmar,
   onCancelar,
   onConfirmar,
 }: {
-  nome: string;
+  titulo: string;
+  descricao: ReactNode;
+  rotuloConfirmar: string;
   onCancelar: () => void;
-  onConfirmar: (motivo: string) => Promise<void>;
+  onConfirmar: (motivo: string, zerar: boolean) => Promise<void>;
 }) {
   const [motivo, setMotivo] = useState("");
+  const [zerar, setZerar] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const valido = motivo.trim().length >= 3;
@@ -35,19 +42,16 @@ export default function ModalBloquear({
     setEnviando(true);
     setErro(null);
     try {
-      await onConfirmar(motivo.trim());
+      await onConfirmar(motivo.trim(), zerar);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Erro ao bloquear");
+      setErro(e instanceof Error ? e.message : "Não foi possível concluir");
       setEnviando(false);
     }
   }
 
   return (
-    <Modal titulo={`Bloquear ${nome}`} onFechar={enviando ? undefined : onCancelar}>
-      <p className="text-sm text-slate-600">
-        O aluno sai da prova até alguém desbloquear. Se ninguém desbloquear, a prova dele é enviada e fechada no fim
-        do tempo. <strong>A justificativa aparece para o aluno</strong> e fica registrada na auditoria.
-      </p>
+    <Modal titulo={titulo} onFechar={enviando ? undefined : onCancelar}>
+      <div className="text-sm text-slate-600">{descricao}</div>
       <label className="mt-4 block">
         <span className="mb-1 block text-sm font-medium text-slate-700">Justificativa (obrigatória)</span>
         <AreaTexto
@@ -57,12 +61,12 @@ export default function ModalBloquear({
           value={motivo}
           onChange={(e) => setMotivo(e.target.value)}
           placeholder="Ex.: usando o celular durante a prova"
-          aria-label="Justificativa do bloqueio"
+          aria-label="Justificativa"
           className="font-sans!"
         />
       </label>
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {SUGESTOES.map((s) => (
+        {SUGESTOES_MOTIVO.map((s) => (
           <button
             key={s}
             type="button"
@@ -73,6 +77,25 @@ export default function ModalBloquear({
           </button>
         ))}
       </div>
+      <label
+        className={`mt-4 flex cursor-pointer items-start gap-3 rounded-lg p-3 ring-1 ${
+          zerar ? "bg-red-50 ring-red-300" : "bg-slate-50 ring-slate-200"
+        }`}
+      >
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 accent-red-600"
+          checked={zerar}
+          onChange={(e) => setZerar(e.target.checked)}
+        />
+        <span className="text-sm">
+          <span className="font-semibold text-red-800">Falta grave: zerar a nota</span>
+          <span className="block text-xs text-slate-500">
+            A nota do professor vira 0, com esta justificativa como observação. Dá para mudar depois na avaliação do
+            aluno.
+          </span>
+        </span>
+      </label>
       {erro && (
         <div className="mt-3">
           <Alerta>{erro}</Alerta>
@@ -83,7 +106,7 @@ export default function ModalBloquear({
           Cancelar
         </Botao>
         <Botao type="button" variante="perigo" onClick={confirmar} disabled={!valido || enviando}>
-          {enviando ? "Bloqueando..." : "Bloquear aluno"}
+          {enviando ? "Aguarde..." : zerar ? `${rotuloConfirmar} e zerar` : rotuloConfirmar}
         </Botao>
       </div>
     </Modal>

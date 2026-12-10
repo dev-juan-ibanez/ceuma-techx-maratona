@@ -3,7 +3,17 @@ import random
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, SmallInteger, String, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -56,6 +66,15 @@ class Sala(Base, TimestampMixin):
     rascunho: Mapped[bool] = mapped_column(default=False, server_default=sa_false())
     # Cursos que o aluno pode escolher no cadastro.
     cursos: Mapped[list[str]] = mapped_column(JSON, default=lambda: list(CURSOS_PADRAO))
+    # Local da prova: só entra quem estiver a até geo_raio_m metros deste ponto. None = sem restrição.
+    geo_lat: Mapped[float | None] = mapped_column(Float)
+    geo_lng: Mapped[float | None] = mapped_column(Float)
+    geo_raio_m: Mapped[int | None] = mapped_column(Integer)
+    geo_descricao: Mapped[str | None] = mapped_column(String(200))  # ex.: "Ceuma Renascença, São Luís - MA"
+
+    @property
+    def exige_localizacao(self) -> bool:
+        return self.geo_lat is not None and self.geo_lng is not None and bool(self.geo_raio_m)
 
     professor: Mapped["Professor"] = relationship(back_populates="salas")
     questoes: Mapped[list["SalaQuestao"]] = relationship(

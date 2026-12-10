@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 import { Botao } from "@/components/ui";
-import { formatarNota, plural } from "@/lib/format";
+import { plural } from "@/lib/format";
 import type { Prova } from "@/lib/types";
 
 /** Tela de encerramento da prova PARA O ALUNO: tempo esgotado, tudo resolvido ou entrega antecipada. */
@@ -28,7 +28,7 @@ export default function TelaFinal({ prova, onSair }: { prova: Prova; onSair: () 
     if (prova.encerrado_pela_equipe) {
       icone = "🛑";
       titulo = "Prova encerrada pelo professor";
-      subtitulo = "O professor encerrou a sua prova. O último código salvo de cada questão foi enviado automaticamente.";
+      subtitulo = "A sua prova foi encerrada. O último código salvo de cada questão foi enviado automaticamente.";
     } else if (total > 0 && resolvidas === total) {
       icone = "🏆";
       titulo = "Parabéns! Você resolveu todas as questões!";
@@ -58,13 +58,24 @@ export default function TelaFinal({ prova, onSair }: { prova: Prova; onSair: () 
           )}
         </p>
 
+        {prova.encerrado_pela_equipe && prova.motivo_encerramento && (
+          <div className="mx-auto mt-5 max-w-lg rounded-lg bg-red-900/40 p-3 text-left ring-1 ring-red-400/30">
+            <p className="text-xs font-semibold tracking-wide text-red-200 uppercase">Motivo</p>
+            <p className="mt-1 text-sm">{prova.motivo_encerramento}</p>
+          </div>
+        )}
+
         {total > 0 && (
           <div className="mt-8 rounded-xl bg-white/5 p-5 ring-1 ring-white/10">
-            <div className="text-xs font-semibold tracking-widest text-slate-400 uppercase">Nota</div>
-            <div className="text-6xl font-black text-white">{formatarNota(prova.nota)}</div>
-            <div className="mt-1 text-sm text-slate-400">
-              {resolvidas} de {total} questões resolvidas
+            <div className="text-xs font-semibold tracking-widest text-slate-400 uppercase">Questões que você acertou</div>
+            <div className="text-6xl font-black text-white">
+              {resolvidas}
+              <span className="text-3xl font-bold text-slate-400"> de {total}</span>
             </div>
+            <p className="mx-auto mt-3 max-w-md rounded-lg bg-sky-400/10 px-4 py-3 text-sm text-sky-100 ring-1 ring-sky-300/20">
+              Não se preocupe: o professor responsável fará uma <strong>revisão dos seus códigos</strong> e a pontuação
+              manual da sua nota.
+            </p>
             <ul className="mt-5 divide-y divide-white/10 text-left text-sm">
               {progresso.map((p) => (
                 <li key={p.questao_id} className="flex items-center gap-3 py-2">

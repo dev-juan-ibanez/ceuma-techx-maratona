@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, SmallInteger, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, SmallInteger, String, UniqueConstraint
 from sqlalchemy import false as sql_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -50,6 +50,16 @@ class Aluno(Base, TimestampMixin):
     finalizado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # A prova DESTE aluno foi encerrada pelo professor/monitor (e não entregue por ele).
     encerrado_pela_equipe: Mapped[bool] = mapped_column(default=False, server_default=sql_false())
+    # Justificativa de quem encerrou a prova deste aluno (aparece para ele e na auditoria).
+    motivo_encerramento: Mapped[str | None] = mapped_column(String(500))
+    # Nota dada pelo professor/monitor depois de revisar os envios (0 a 10). None = ainda não avaliado.
+    # A nota "automática" (questões aceitas) continua existindo; esta é a que vale para exportar.
+    nota_professor: Mapped[float | None] = mapped_column(Float)
+    nota_professor_obs: Mapped[str | None] = mapped_column(String(1000))
+    nota_professor_por: Mapped[str | None] = mapped_column(String(120))
+    nota_professor_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Zerado por falta grave (no bloqueio ou no encerramento): nota do professor = 0.
+    zerado: Mapped[bool] = mapped_column(default=False, server_default=sql_false())
     ultimo_acesso_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     sala: Mapped["Sala"] = relationship(back_populates="alunos")

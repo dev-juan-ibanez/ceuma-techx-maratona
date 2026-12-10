@@ -1,5 +1,7 @@
 import type { NextConfig } from "next";
 
+import pacote from "./package.json";
+
 // Content-Security-Policy: só recursos do PRÓPRIO servidor (sem CDN). Bloqueia scripts, conexões e
 // envio de dados para outros domínios mesmo se algum conteúdo malicioso entrar na página.
 // 'unsafe-inline' (scripts do Next), 'unsafe-eval'/'wasm-unsafe-eval' (Monaco e Python/Pyodide) e
@@ -23,7 +25,11 @@ const CSP = [
 // ATENÇÃO: o destino é fixado no BUILD (next build); no Docker, passe BACKEND_URL como build arg.
 const BACKEND_URL = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
 
+// Versão do sistema (package.json), mostrada no menu do usuário e na tela de login.
+const VERSAO = pacote.version;
+
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_VERSAO: VERSAO },
   output: "standalone", // imagem Docker enxuta (node server.js)
   cacheComponents: true,
   partialPrefetching: true,
@@ -57,7 +63,8 @@ const nextConfig: NextConfig = {
           { key: "X-Frame-Options", value: "DENY" }, // impede "embutir" a prova em outro site
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "no-referrer" },
-          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+          // geolocation=(self): a sala pode exigir o local da prova (só este site pode pedir a localização).
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(self)" },
         ],
       },
     ];

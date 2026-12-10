@@ -34,7 +34,15 @@ from app.models import (
     Submissao,
 )
 from app.models.base import agora_utc, como_utc
-from app.reports import gerar_csv_infracoes, gerar_csv_notas, gerar_csv_submissoes, gerar_pdf, montar_placar
+from app.reports import (
+    COLUNAS_EXPORTACAO,
+    gerar_csv_exportacao,
+    gerar_csv_infracoes,
+    gerar_csv_notas,
+    gerar_csv_submissoes,
+    gerar_pdf,
+    montar_placar,
+)
 from app.schemas.aluno import RelatorioSincronizacaoOut
 from app.schemas.professor import (
     AlunoPainelOut,
@@ -42,7 +50,9 @@ from app.schemas.professor import (
     CasoTestadoOut,
     CasoTesteOut,
     DefinirQuestoesIn,
+    EncerrarAlunoIn,
     InfracaoOut,
+    NotaProfessorIn,
     PlacarLinhaOut,
     QuestaoIn,
     QuestaoOut,
@@ -145,6 +155,10 @@ def _sala_out(db: DB, s: Sala) -> SalaOut:
         encerrada_em=como_utc(s.encerrada_em) if s.encerrada_em else None,
         cursos=s.cursos,
         rascunho=s.rascunho,
+        geo_lat=s.geo_lat,
+        geo_lng=s.geo_lng,
+        geo_raio_m=s.geo_raio_m,
+        geo_descricao=s.geo_descricao,
         professor_id=s.professor_id,
         professor_nome=s.professor.nome,
         criado_em=como_utc(s.criado_em) if s.criado_em else None,
@@ -375,10 +389,17 @@ def atualizar_sala(sala_id: int, dados: SalaPatch, prof: ProfessorAtual, db: DB)
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "A ordem das questões não pode mudar depois que alunos entraram na sala"
             )
-    # max_infracoes pode ser enviado como null para desligar o bloqueio automático.
+    # Local da prova: os três campos juntos (valores para ligar, null para desligar).
+    if any(c in campos for c in _GEO):
+        trio = [campos.get(c) for c in _GEO]
+        if not (all(v is not None for v in trio) or all(v is None for v in trio)) or not all(c in campos for c in _GEO):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "Para limitar pelo local, informe latitude, longitude e raio"
+            )
+    # max_infracoes e o local podem ser enviados como null para desligar.
     mudancas: dict = {}
     for campo, valor in campos.items():
-        if valor is None and campo != "max_infracoes":
+        if valor is None and campo not in _PODEM_SER_NULOS:
             continue
         antes = getattr(s, campo)
         if antes != valor and not (
@@ -388,7 +409,7 @@ def atualizar_sala(sala_id: int, dados: SalaPatch, prof: ProfessorAtual, db: DB)
         setattr(s, campo, valor)
     db.commit()
     if mudancas:
-        nomes = ", ".join(_ROTULOS_SALA.get(c, c) for c in mudancas)
+        nomes = ", ".join(dict.fromkeys(_ROTULOS_SALA.get(c, c) for c in mudancas))
         registrar(db, prof, "sala.editar", f"Alterou: {nomes}", sala_id=s.id, detalhes=mudancas)
     return _sala_out(db, s)
 
@@ -405,7 +426,13 @@ _ROTULOS_SALA = {
     "embaralhar_questoes": "embaralhar questões",
     "primeira_aquecimento": "1ª questão de aquecimento",
     "cursos": "cursos",
+    "geo_lat": "local da prova",
+    "geo_lng": "local da prova",
+    "geo_raio_m": "raio do local",
+    "geo_descricao": "descrição do local",
 }
+_GEO = ("geo_lat", "geo_lng", "geo_raio_m")
+_PODEM_SER_NULOS = {"max_infracoes", *_GEO, "geo_descricao"}
 
 
 def _valor_log(v: object) -> object:
@@ -439,6 +466,10 @@ def duplicar_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> SalaOut:
             embaralhar_questoes=s.embaralhar_questoes,
             primeira_aquecimento=s.primeira_aquecimento,
             cursos=list(s.cursos),
+            geo_lat=s.geo_lat,
+            geo_lng=s.geo_lng,
+            geo_raio_m=s.geo_raio_m,
+            geo_descricao=s.geo_descricao,
             questoes=[SalaQuestao(questao_id=sq.questao_id, ordem=sq.ordem) for sq in s.questoes],
         )
         db.add(copia)
@@ -634,6 +665,13 @@ def listar_alunos(sala_id: int, prof: ProfessorAtual, db: DB) -> list[AlunoPaine
             pausado=a.pausado,
             bloqueado=a.bloqueado,
             motivo_bloqueio=a.motivo_bloqueio if a.bloqueado else None,
+            encerrado_pela_equipe=a.encerrado_pela_equipe,
+            motivo_encerramento=a.motivo_encerramento,
+            zerado=a.zerado,
+            nota_professor=a.nota_professor,
+            nota_professor_obs=a.nota_professor_obs,
+            nota_professor_por=a.nota_professor_por,
+            nota_professor_em=_ts(a.nota_professor_em),
             reentrada_liberada=bool(
                 a.reentrada_liberada and a.reentrada_expira_em and como_utc(a.reentrada_expira_em) > agora
             ),
@@ -684,8 +722,9 @@ def liberar_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB) -> 
 
 @router.post("/salas/{sala_id}/alunos/{aluno_id}/bloquear")
 def bloquear_aluno(sala_id: int, aluno_id: int, dados: BloquearAlunoIn, prof: ProfessorAtual, db: DB) -> dict:
-    """Bloqueio manual: a justificativa é obrigatória e aparece para o aluno."""
+    """Bloqueio manual: a justificativa é obrigatória e aparece para o aluno. `zerar`: falta grave."""
     motivo = f"Bloqueado por {prof.nome}: {dados.motivo}"
+    extras = _campos_zerar(prof, dados.motivo) if dados.zerar else {}
     return _acao_aluno(
         sala_id,
         aluno_id,
@@ -693,10 +732,22 @@ def bloquear_aluno(sala_id: int, aluno_id: int, dados: BloquearAlunoIn, prof: Pr
         db,
         "aluno.bloquear",
         "Bloqueou",
-        f". Justificativa: {dados.motivo}",
+        f". Justificativa: {dados.motivo}" + (" — NOTA ZERADA" if dados.zerar else ""),
         bloqueado=True,
         motivo_bloqueio=motivo,
+        **extras,
     )
+
+
+def _campos_zerar(prof: Professor, motivo: str) -> dict:
+    """Falta grave: a nota do professor vira 0, com a justificativa como observação."""
+    return {
+        "zerado": True,
+        "nota_professor": 0.0,
+        "nota_professor_obs": f"Zerado: {motivo}"[:1000],
+        "nota_professor_por": prof.nome,
+        "nota_professor_em": agora_utc(),
+    }
 
 
 @router.post("/salas/{sala_id}/alunos/{aluno_id}/desbloquear")
@@ -715,7 +766,9 @@ def desbloquear_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB)
 
 
 @router.post("/salas/{sala_id}/alunos/{aluno_id}/encerrar")
-def encerrar_prova_do_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, db: DB, judge: Judge) -> dict:
+def encerrar_prova_do_aluno(
+    sala_id: int, aluno_id: int, dados: EncerrarAlunoIn, prof: ProfessorAtual, db: DB, judge: Judge
+) -> dict:
     """Termina a prova de UM aluno agora (ex.: bloqueado por infrações e o professor decidiu fechar).
 
     O último código salvo de cada questão não resolvida é enviado na hora, como no fim do tempo.
@@ -731,20 +784,62 @@ def encerrar_prova_do_aluno(sala_id: int, aluno_id: int, prof: ProfessorAtual, d
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Juiz indisponível: tente de novo") from exc
     a.finalizado_em = agora_utc()
     a.encerrado_pela_equipe = True
+    a.motivo_encerramento = f"Encerrada por {prof.nome}: {dados.motivo}"[:500]
     a.bloqueado = False
     a.motivo_bloqueio = None
     a.pausado = False
+    if dados.zerar:
+        for campo, valor in _campos_zerar(prof, dados.motivo).items():
+            setattr(a, campo, valor)
     db.commit()
     registrar(
         db,
         prof,
         "aluno.encerrar",
-        f"Encerrou a prova de {a.nome_completo} (RA {a.ra}); {enviados} código(s) enviado(s) automaticamente",
+        f"Encerrou a prova de {a.nome_completo} (RA {a.ra}); {enviados} código(s) enviado(s) automaticamente."
+        f" Justificativa: {dados.motivo}" + (" — NOTA ZERADA" if dados.zerar else ""),
         sala_id=s.id,
         alvo_tipo="aluno",
         alvo_id=a.id,
     )
     return {"enviados": enviados, "aluno": a.nome_completo}
+
+
+@router.put("/salas/{sala_id}/alunos/{aluno_id}/nota")
+def avaliar_aluno(sala_id: int, aluno_id: int, dados: NotaProfessorIn, prof: ProfessorAtual, db: DB) -> dict:
+    """Nota da equipe depois de revisar os envios (professor ou monitor). Vale também depois do fim:
+    a revisão normalmente acontece depois da maratona. Dar uma nota diferente de 0 desfaz o "zerado"."""
+    s = _sala_do_prof(db, prof, sala_id)
+    a = _aluno_da_sala(db, s, aluno_id)
+    antes = a.nota_professor
+    a.nota_professor = dados.nota
+    a.nota_professor_obs = dados.observacao.strip() or None
+    a.nota_professor_por = prof.nome if dados.nota is not None else None
+    a.nota_professor_em = agora_utc() if dados.nota is not None else None
+    if dados.nota is None or dados.nota > 0:
+        a.zerado = False
+    db.commit()
+
+    def fmt(v: float | None) -> str:
+        return "sem nota" if v is None else f"{v:g}".replace(".", ",")
+
+    registrar(
+        db,
+        prof,
+        "aluno.avaliar",
+        f"Nota de {a.nome_completo} (RA {a.ra}): {fmt(antes)} → {fmt(dados.nota)}",
+        sala_id=s.id,
+        alvo_tipo="aluno",
+        alvo_id=a.id,
+        detalhes={"de": antes, "para": dados.nota, "observacao": a.nota_professor_obs},
+    )
+    return {
+        "nota_professor": a.nota_professor,
+        "nota_professor_obs": a.nota_professor_obs,
+        "nota_professor_por": a.nota_professor_por,
+        "nota_professor_em": _ts(a.nota_professor_em),
+        "zerado": a.zerado,
+    }
 
 
 @router.post("/salas/{sala_id}/alunos/{aluno_id}/reentrada")
@@ -910,6 +1005,34 @@ def notas_csv(sala_id: int, prof: ProfessorAtual, db: DB) -> Response:
     s = _sala_do_prof(db, prof, sala_id)
     registrar(db, prof, "relatorio.baixar", "Baixou notas (CSV)", sala_id=s.id, detalhes={"arquivo": "notas.csv"})
     return _arquivo(gerar_csv_notas(db, s), f"notas-{s.codigo}.csv", "text/csv; charset=utf-8")
+
+
+@router.get("/relatorios/colunas")
+def colunas_exportacao(prof: ProfessorAtual) -> list[dict]:
+    """Colunas que podem ser escolhidas na exportação personalizada (na ordem do arquivo)."""
+    return [{"chave": k, "rotulo": v} for k, v in COLUNAS_EXPORTACAO.items()]
+
+
+@router.get("/salas/{sala_id}/exportar.csv")
+def exportar_csv(
+    sala_id: int, prof: ProfessorAtual, db: DB, colunas: str = "", ordem: str = "classificacao"
+) -> Response:
+    """Uma linha por aluno, só com as colunas escolhidas (ex.: ?colunas=nome,ra,nota_professor&ordem=nome)."""
+    s = _sala_do_prof(db, prof, sala_id)
+    escolhidas = [c for c in colunas.split(",") if c in COLUNAS_EXPORTACAO]
+    if colunas and not escolhidas:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Escolha ao menos uma coluna válida")
+    if ordem not in ("classificacao", "nome"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Ordem inválida (classificacao ou nome)")
+    registrar(
+        db,
+        prof,
+        "relatorio.baixar",
+        "Exportou planilha personalizada (CSV)",
+        sala_id=s.id,
+        detalhes={"arquivo": "exportar.csv", "colunas": escolhidas or list(COLUNAS_EXPORTACAO), "ordem": ordem},
+    )
+    return _arquivo(gerar_csv_exportacao(db, s, escolhidas, ordem), f"alunos-{s.codigo}.csv", "text/csv; charset=utf-8")
 
 
 @router.get("/salas/{sala_id}/infracoes.csv")
