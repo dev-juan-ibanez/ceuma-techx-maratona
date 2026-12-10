@@ -51,6 +51,7 @@ export default function LoginProfessor() {
         <Link href="/" className="block text-center text-sm text-slate-500 hover:text-slate-800">
           ← Entrar como aluno
         </Link>
+        <p className="text-center text-[11px] text-slate-400">versão {process.env.NEXT_PUBLIC_VERSAO}</p>
       </form>
     </main>
   );

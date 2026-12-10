@@ -78,6 +78,9 @@ export default function MenuUsuario({ eu, onSair }: { eu: UsuarioEquipe; onSair:
           <button role="menuitem" type="button" className={`${item} text-red-600!`} onClick={onSair}>
             Sair
           </button>
+          <div className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-400">
+            Maratona Python · versão {process.env.NEXT_PUBLIC_VERSAO}
+          </div>
         </div>
       )}
     </div>

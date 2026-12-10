@@ -14,6 +14,7 @@ from app.api.routes.aluno import limpar_pendentes_orfaos
 from app.core.config import get_settings
 from app.core.logs import instalar as instalar_logs
 from app.core.ratelimit import ip_do_cliente
+from app.core.versao import VERSAO
 from app.db.session import SessionLocal
 from app.judge import DockerSandbox, JudgeService, SandboxError
 from app.judge.remote import RemoteSandbox
@@ -82,6 +83,7 @@ def _limpar_pendentes() -> int:
 
 app = FastAPI(
     title=settings.app_name,
+    version=VERSAO,
     lifespan=lifespan,
     docs_url="/docs" if settings.debug else None,
     redoc_url=None,
@@ -131,4 +133,4 @@ app.include_router(admin.router)
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "versao": VERSAO}
