@@ -10,6 +10,8 @@ Plataforma de maratona de programação em Python. A prova tem interface no esti
 | Juiz | Serviço separado que usa `docker-py` para criar containers `python:3.11-alpine` endurecidos |
 | Entrada | nginx (proxy reverso, a única porta pública) |
 
+**Versão atual: 1.1.0** (veja o [CHANGELOG](CHANGELOG.md)). Ela aparece no menu do usuário, na tela de login da equipe e em `GET /api/health`. Ao lançar uma versão, atualize `frontend/package.json` e `backend/app/core/versao.py` juntos (um teste confere que são iguais).
+
 ---
 
 ## Arquitetura
@@ -103,7 +105,7 @@ Regras garantidas no banco:
 - Questões numeradas **1, 2, 3…** O aluno navega livremente, em qualquer ordem, pelas abas ou pelos links "← Questão 2 / Questão 4 →". O terminal e o rascunho do código ficam guardados por questão.
 - **Testes abertos e fechados:** os abertos são os exemplos, que o aluno vê. Os fechados são internos do juiz e o aluno não os vê. **Executar** é ilimitado (com rate limit de 2 s) e roda os testes abertos ou uma entrada própria. **Enviar** é oficial, limitado a N tentativas, pede confirmação e roda os abertos e os fechados.
 - Na barra do editor, ao lado do Enviar: **"Próxima →"** quando a questão está resolvida (ou sem envios), e **"Pular →"** quando ainda está aberta. Os dois levam à próxima questão não resolvida. A questão pulada continua aberta e o aluno volta a ela pelas abas. Depois de um Accepted, o resultado também mostra **"Próxima questão (N) →"**.
-- **Fim da prova para o aluno**, com tela de resultado (nota e situação por questão), saída da tela cheia liberada e botão "Sair da sala":
+- **Fim da prova para o aluno**, com tela de resultado (**questões que ele acertou**, como "3 de 5", e a situação de cada questão; a nota não aparece, e um aviso diz que o professor responsável fará a revisão dos códigos e a pontuação manual), quem foi encerrado pela equipe vê também o motivo, saída da tela cheia liberada e botão "Sair da sala":
   - o **tempo acaba**;
   - ele **resolve tudo**, ou não restam tentativas em nenhuma questão (a prova é entregue automaticamente);
   - ele **entrega antes** pelo botão "Entregar". Ao entregar, só vale o que já foi enviado; a janela de confirmação avisa isso.
@@ -173,7 +175,10 @@ Regras garantidas no banco:
 - **Nova sala** em página própria: regras, cursos e, logo abaixo, a **escolha das questões** (banco à direita com busca; ordem à esquerda, com subir, descer e tirar). Opção de **começar a partir de uma sala já feita** (modelo): copia regras, cursos e questões; data, código e senha são novos. Publicar exige ao menos uma questão (ou salve como rascunho).
 - **Duplicar maratona** (mesma prova para outra turma, com novo código e nova senha).
 - **Depois que a maratona é encerrada**, as ações sobre os alunos (liberar, bloquear, desbloquear, reentrada, encerrar prova) ficam bloqueadas na tela e no servidor; reabrir a prova libera de novo.
-- **Ao vivo:** alunos online, pausados e bloqueados, com as ações liberar, bloquear, desbloquear, **reentrada** (para quem fechou o navegador; uso único, invalida o token antigo) e **Encerrar prova** (termina a prova só daquele aluno, com confirmação: o último código salvo de cada questão é enviado na hora e o aluno vê o resultado).
+- **Ao vivo:** alunos online, pausados e bloqueados, com as ações liberar, bloquear, desbloquear, **reentrada** (para quem fechou o navegador; uso único, invalida o token antigo) e **Encerrar prova** (termina a prova só daquele aluno: exige **justificativa**, o último código salvo de cada questão é enviado na hora e o aluno vê o resultado e o motivo).
+- **Zerar a nota (falta grave):** ao bloquear ou encerrar a prova de um aluno, a janela da justificativa tem a opção **"Falta grave: zerar a nota"**. A nota do professor vira 0, com o selo *zerado* no painel e o motivo na observação; tudo vai para a auditoria. Dar depois uma nota maior que 0 desfaz o zerado.
+- **Situação no fim da maratona:** com a sala encerrada, ninguém fica como "Fazendo a prova": quem não entregou aparece como **Encerrada no fim do tempo**, quem ficou bloqueado como **Bloqueado até o fim**, e quem foi encerrado pela equipe como **Encerrada pela equipe** (com o motivo). O mesmo vale no CSV e no PDF.
+- **Local da prova (opcional):** na criação ou na Configuração da sala, marque "Só aceitar alunos que estejam no local da prova", clique em **📍 Usar minha localização atual** (ou digite latitude e longitude) e defina o raio (padrão 100 m, de 20 m a 5 km) e uma descrição, como "Ceuma Renascença, São Luís - MA". O aluno precisa permitir a localização ao entrar; quem está fora do raio é recusado com a distância ("cerca de 4,2 km"). A conferência é feita no servidor, na entrada e na reentrada, e tolera a imprecisão informada pelo navegador até 150 m; leituras com imprecisão acima de 1 km são recusadas.
 - **Infrações e bloqueio:**
   - sem limite definido, toda infração (sair da tela cheia, trocar de aba etc.) **conta e fica registrada**, mas o aluno sempre volta sozinho para a tela cheia e continua; nada trava;
   - com **máximo de infrações** definido na sala, ao atingir o limite o aluno é **bloqueado**. O professor ou o monitor decide: **desbloquear** (ele continua) ou **encerrar a prova dele** (envia o que ele fez). Se ninguém fizer nada, ele fica bloqueado até o fim, e no fim do tempo a prova é fechada e o último código salvo é enviado automaticamente, como para todos;
@@ -181,11 +186,13 @@ Regras garantidas no banco:
   - **justificativa do bloqueio:** bloquear pelo painel exige uma justificativa (com sugestões prontas, como "Usando o celular durante a prova"). No bloqueio automático, o próprio sistema escreve o motivo, por exemplo "Bloqueio automático: atingiu o limite de 3 infrações (2× Captura de tela, 1× Saiu da tela cheia)". O motivo aparece na tela do aluno, no painel e na auditoria (o automático com o autor "Sistema");
   - o aluno bloqueado não vê enunciados nem envia, mas continua sabendo da situação: se o professor desbloquear, encerrar a prova dele ou encerrar a maratona, a tela dele muda sozinha em até 5 s.
 - Placar estilo ICPC (20 min de penalidade por erro; Compilation Error não penaliza), lista de envios com o código e o stderr, lista de infrações.
-- **Envios de um aluno pelo placar:** clicar numa célula (ou no nome) abre uma janela com as questões à esquerda (resolvida, erros ou sem envio) e, à direita, cada tentativa da questão escolhida em ordem: status, testes aprovados, momento da prova, tempo de execução, origem, código com números de linha e o erro.
+- **Envios de um aluno pelo placar ou pelo Ao vivo:** clicar numa célula ou no nome do aluno abre uma janela com as questões à esquerda (resolvida, erros ou sem envio) e, à direita, cada tentativa da questão escolhida em ordem: status, testes aprovados, momento da prova, tempo de execução, origem, código com números de linha e o erro. No topo fica a **avaliação**.
+- **Nota do professor:** a nota automática (questões aceitas) é só uma referência. Na janela de envios, o professor **ou o monitor** lança a nota do professor (0 a 10, aceita vírgula, como 7,5) e uma observação; o painel mostra a coluna **Nota prof.** ao lado da **Nota auto.**, com quem avaliou e quando. Pode ser dada durante ou depois da maratona, e cada mudança vai para a auditoria.
 - **Relatórios:**
   - CSV com o histórico completo, compatível com o Excel pt-BR e protegido contra *CSV injection*;
-  - CSV de **notas finais** (uma linha por aluno);
-  - PDF com a classificação (com a nota) e o código de cada tentativa;
+  - CSV de **notas finais** (uma linha por aluno, com nota automática, nota do professor, observação, penalidade e situação);
+  - **Planilha personalizada:** marque só as colunas que quer (nome, RA, curso, período, faixa, resolvidas, nota automática, nota do professor, observação, quem avaliou, zerado, situação, motivo, penalidade, infrações, envios) e a ordem (classificação ou nome). Atalhos prontos, como **"Lançar notas: nome, RA e nota do professor"**. A última escolha fica salva no navegador;
+  - PDF com a classificação (com a nota automática e a do professor) e, por aluno, a situação, o motivo, a nota do professor e o código de cada tentativa;
   - CSV de infrações.
 
 **Logs do sistema** (só admin, ao lado da Auditoria): o que o servidor registrou, como avisos, erros com o detalhe técnico e eventos de funcionamento (início da API, envio final automático, limpeza de envios travados). Filtros por nível e busca, atualização automática a cada 10 s. Ficam em memória os últimos 2.000 registros: ao reiniciar a API, a lista recomeça (o histórico completo continua em `docker compose logs api`). O log de cada requisição não entra, para não poluir.
@@ -382,8 +389,13 @@ O que o sistema **não** faz (ou faz com ressalvas) hoje. Tudo aqui foi medido o
 - **Reabrir** a prova faz o envio final rodar de novo no novo fim (só para código que mudou).
 - Salas que já tinham terminado antes desta versão não recebem envios automáticos retroativos.
 
+### Local da prova
+- A localização vem do **navegador do aluno**. Quem souber falsificá-la (extensões, DevTools, GPS falso no celular) consegue entrar de longe; é uma barreira contra quem tenta fazer a prova de casa, não uma garantia.
+- Computadores de laboratório **sem Wi-Fi** costumam ter localização imprecisa (pelo IP), às vezes a quilômetros. Teste antes num computador do laboratório; se der problema, desmarque o local na Configuração da sala, que vale na hora.
+- O navegador só pede a localização em **HTTPS** (ou localhost). O cabeçalho `Permissions-Policy` libera `geolocation=(self)`.
+
 ### Regras e funcionamento
-- **Nota:** todas as questões valem o mesmo; quem não resolve nada fica com **0**; a nota é arredondada para cima em passos de 0,5.
+- **Nota automática:** todas as questões valem o mesmo; quem não resolve nada fica com **0**; a nota é arredondada para cima em passos de 0,5.
 - **Editar uma questão durante a prova** muda o julgamento na hora, porque os casos de teste não são versionados.
 - **Reordenar as questões** durante a prova muda a numeração vista pelos alunos. O progresso de cada um é mantido.
 - **Rascunho do código no servidor:** o salvamento automático roda a cada 30 s. Se o navegador travar e o aluno trocar de computador, os últimos segundos podem se perder (a cópia local no computador antigo continua lá).
