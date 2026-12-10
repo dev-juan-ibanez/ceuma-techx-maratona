@@ -39,6 +39,41 @@ class SalaPublicaOut(BaseModel):
     exige_localizacao: bool = False
     geo_raio_m: int | None = None
     geo_descricao: str | None = None
+    tipo: str = "individual"  # individual | equipe | classe
+    equipe_min: int | None = None
+    equipe_max: int | None = None
+
+
+class MembroIn(BaseModel):
+    """Outro integrante da equipe (o 1º é quem preenche os campos principais do cadastro)."""
+
+    nome_completo: str = Field(min_length=3, max_length=150)
+    ra: str = Field(pattern=r"^[0-9]{6}$")
+    curso: str = Field(min_length=2, max_length=120)
+    periodo: int = Field(ge=1, le=10)
+
+    @field_validator("ra", mode="before")
+    @classmethod
+    def _aparar_ra(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("nome_completo", "curso")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        return " ".join(v.split())
+
+
+class EquipeIn(BaseModel):
+    nome: str = Field(min_length=2, max_length=120)
+    membros: list[MembroIn] = Field(default_factory=list, max_length=9)  # além de quem cadastra
+
+    @field_validator("nome")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("Digite o nome da equipe")
+        return v
 
 
 class LocalizacaoIn(BaseModel):
@@ -57,6 +92,8 @@ class EntrarSalaIn(BaseModel):
     periodo: int = Field(ge=1, le=10)
     faixa: Faixa  # branca, amarela ou azul (exatamente uma)
     faixa_preta: bool = False  # adicional, marcada junto com uma das três
+    # Maratona em equipe: nome da equipe e os demais membros (quem cadastra é o 1º membro).
+    equipe: EquipeIn | None = None
     localizacao: LocalizacaoIn | None = None  # obrigatória quando a sala exige o local da prova
     # Só para quem já está cadastrado e trocou de computador: código de uso único dado pelo professor.
     codigo_reentrada: str | None = Field(default=None, min_length=6, max_length=6)
@@ -98,6 +135,7 @@ class SalaResumo(BaseModel):
     max_tentativas: int
     exigir_liberacao_professor: bool
     encerrada_pelo_professor: bool = False
+    tipo: str = "individual"  # "classe": sem anti-cheat (o navegador não exige tela cheia)
 
 
 class AncoraOut(BaseModel):

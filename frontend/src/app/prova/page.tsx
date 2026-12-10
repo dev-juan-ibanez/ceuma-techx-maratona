@@ -135,10 +135,12 @@ function passosDoTour(maxTentativas: number, nQuestoes: number): PassoTour[] {
       titulo: "💾 Salvar",
       texto: (
         <>
-          Guarda o seu código <strong>no servidor</strong> sem enviar: não gasta envio e não vale nota. Serve para não perder
-          nada se o computador travar ou se você precisar trocar de computador. O sistema também salva sozinho a cada 30
-          segundos, e o atalho é <kbd>Ctrl</kbd>+<kbd>S</kbd>. Quando o tempo acaba sem você entregar, é este código salvo
-          que é enviado automaticamente.
+          Guarda o seu código <strong>no servidor</strong> sem enviar: não gasta
+          envio e não vale nota. Serve para não perder nada se o computador
+          travar ou se você precisar trocar de computador. O sistema também
+          salva sozinho a cada 30 segundos, e o atalho é <kbd>Ctrl</kbd>+
+          <kbd>S</kbd>. Quando o tempo acaba sem você entregar, é este código
+          salvo que é enviado automaticamente.
         </>
       ),
     },
@@ -203,10 +205,10 @@ function passosDoTour(maxTentativas: number, nQuestoes: number): PassoTour[] {
       titulo: "Regras da prova 🔒",
       texto: (
         <>
-          Não troque de aba, não saia da tela cheia, não tire print da tela e não abra outros programas:
-          se isso acontecer, a prova será <strong>pausada</strong> e o professor
-          será avisado. Para rever este tutorial, clique em <strong>?</strong>{" "}
-          no topo. Boa prova!
+          Não troque de aba, não saia da tela cheia, não tire print da tela e
+          não abra outros programas: se isso acontecer, a prova será{" "}
+          <strong>pausada</strong> e o professor será avisado. Para rever este
+          tutorial, clique em <strong>?</strong> no topo. Boa prova!
         </>
       ),
     },
@@ -415,7 +417,9 @@ export default function PaginaProva() {
         setOffset(Date.parse(e.agora) - Date.now());
         setInfracoes(e.total_infracoes);
         // Bloqueado só enquanto a prova vale (encerrada: mostra o resultado).
-        setBloqueado(e.bloqueado && !e.finalizado && e.situacao === "em_andamento");
+        setBloqueado(
+          e.bloqueado && !e.finalizado && e.situacao === "em_andamento",
+        );
         setMotivoBloqueio(e.motivo_bloqueio ?? null);
         // O professor mudou a duração: o cronômetro acompanha (e sai do "tempo esgotado" se esticou).
         if (e.fim_em !== prova.sala.fim_em) {
@@ -612,8 +616,11 @@ export default function PaginaProva() {
     aoInfringirRef.current = aoInfringir;
   }, [aoInfringir]);
 
+  // Classe (aula): sem anti-cheat e sem tela cheia; o aluno pode consultar material.
+  const classe = prova?.sala.tipo === "classe";
   const { emTelaCheia } = useAntiCheat({
     ativo:
+      !classe &&
       iniciada &&
       emAndamento &&
       !fimLocal &&
@@ -625,7 +632,7 @@ export default function PaginaProva() {
   });
 
   async function iniciar() {
-    await entrarEmTelaCheia();
+    if (!classe) await entrarEmTelaCheia();
     setIniciada(true);
     const jaTinhaIniciado = !!prova && !!ler(chaveIniciou(prova.aluno_id));
     if (prova) gravar(chaveIniciou(prova.aluno_id), "1");
@@ -685,7 +692,8 @@ export default function PaginaProva() {
     () => prova?.questoes.filter((q) => q.aceita && !q.aquecimento).length ?? 0,
     [prova],
   );
-  const totalQueVale = prova?.questoes.filter((q) => !q.aquecimento).length ?? 0;
+  const totalQueVale =
+    prova?.questoes.filter((q) => !q.aquecimento).length ?? 0;
   // Questões com envio guardado offline (aguardando julgamento).
   const questoesPendentes = useMemo(
     () =>
@@ -1015,19 +1023,24 @@ export default function PaginaProva() {
         <p>Você foi bloqueado nesta prova. Procure o professor ou o monitor.</p>
         {motivoBloqueio && (
           <div className="mx-auto mt-4 max-w-xl rounded-lg bg-red-900/60 p-3 text-left ring-1 ring-red-400/40">
-            <p className="text-xs font-semibold tracking-wide text-red-200 uppercase">Motivo</p>
+            <p className="text-xs font-semibold tracking-wide text-red-200 uppercase">
+              Motivo
+            </p>
             <p className="mt-1 text-sm">{motivoBloqueio}</p>
           </div>
         )}
-        {prova && Date.now() + offset >= new Date(prova.sala.fim_em).getTime() ? (
+        {prova &&
+        Date.now() + offset >= new Date(prova.sala.fim_em).getTime() ? (
           <p className="mt-3 text-sm text-red-200/80">
-            O tempo da maratona acabou. O último código salvo de cada questão foi enviado automaticamente.
+            O tempo da maratona acabou. O último código salvo de cada questão
+            foi enviado automaticamente.
           </p>
         ) : (
           <p className="mt-3 text-sm text-red-200/80">
-            Se o professor desbloquear, a prova volta sozinha nesta tela. Se ele encerrar a sua prova, o último código
-            salvo de cada questão é enviado e o resultado aparece aqui. Se ninguém fizer nada, isso acontece
-            automaticamente no fim do tempo.
+            Se o professor desbloquear, a prova volta sozinha nesta tela. Se ele
+            encerrar a sua prova, o último código salvo de cada questão é
+            enviado e o resultado aparece aqui. Se ninguém fizer nada, isso
+            acontece automaticamente no fim do tempo.
           </p>
         )}
       </TelaCentral>
@@ -1086,7 +1099,7 @@ export default function PaginaProva() {
             Sua prova continua de onde parou. O tempo continua correndo.
           </p>
           <Botao className="mt-6 px-8 py-3 text-base" onClick={iniciar}>
-            Continuar prova em tela cheia
+            {classe ? "Continuar" : "Continuar prova em tela cheia"}
           </Botao>
         </TelaCentral>
       );
@@ -1112,27 +1125,34 @@ export default function PaginaProva() {
             Se o tempo acabar e você não tiver entregado, o último código de
             cada questão não resolvida é enviado automaticamente.
           </li>
-          <li>
-            A prova é feita em <strong>tela cheia</strong>. Se você trocar de
-            aba, minimizar a janela, sair da tela cheia, tirar print da tela ou
-            abrir as ferramentas do desenvolvedor, a prova será pausada e o
-            professor será avisado.
-          </li>
-          {sala.exigir_liberacao_professor && (
+          {classe ? (
+            <li>
+              Esta é uma <strong>classe</strong>: não precisa de tela cheia, não
+              há penalidade por erro e você pode consultar o seu material.
+            </li>
+          ) : (
+            <li>
+              A prova é feita em <strong>tela cheia</strong>. Se você trocar de
+              aba, minimizar a janela, sair da tela cheia, tirar print da tela
+              ou abrir as ferramentas do desenvolvedor, a prova será pausada e o
+              professor será avisado.
+            </li>
+          )}
+          {!classe && sala.exigir_liberacao_professor && (
             <li>
               Depois de uma infração, apenas o professor poderá liberar a sua
               prova.
             </li>
           )}
         </ul>
-        {!suportaTelaCheia() && (
+        {!classe && !suportaTelaCheia() && (
           <p className="mt-4 text-sm text-amber-300">
             Seu navegador não suporta tela cheia; o professor será informado das
             trocas de aba.
           </p>
         )}
         <Botao className="mt-8 px-8 py-3 text-base" onClick={iniciar}>
-          Iniciar prova em tela cheia
+          {classe ? "Começar" : "Iniciar prova em tela cheia"}
         </Botao>
       </TelaCentral>
     );
@@ -1212,8 +1232,8 @@ export default function PaginaProva() {
           data-tour="progresso"
           className="text-sm whitespace-nowrap text-slate-300"
         >
-          <strong className="text-white">{resolvidas}</strong>/
-          {totalQueVale} resolvidas
+          <strong className="text-white">{resolvidas}</strong>/{totalQueVale}{" "}
+          resolvidas
         </span>
         {infracoes > 0 && (
           <span className="rounded bg-red-900 px-2 py-1 text-xs whitespace-nowrap">
@@ -1480,8 +1500,8 @@ export default function PaginaProva() {
         <Modal rotulo="Entregar a prova" onFechar={() => setModal(null)}>
           <h2 className="text-lg font-bold">Entregar a prova agora?</h2>
           <p className="mt-2 text-sm text-slate-600">
-            Você resolveu <strong>{resolvidas}</strong> de{" "}
-            {totalQueVale} questões que valem nota.
+            Você resolveu <strong>{resolvidas}</strong> de {totalQueVale}{" "}
+            questões que valem nota.
             {questoesAbertas.length > 0 && (
               <>
                 {" "}

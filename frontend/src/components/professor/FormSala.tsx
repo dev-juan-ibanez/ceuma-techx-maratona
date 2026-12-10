@@ -8,7 +8,7 @@ import SeletorResponsavel, { responsavelPadrao } from "@/components/professor/Se
 import { api, ApiError } from "@/lib/api";
 import { useEquipe } from "@/lib/equipe";
 import { deInputLocal, paraInputLocal } from "@/lib/format";
-import type { Sala } from "@/lib/types";
+import { TIPOS_SALA, type Sala, type TipoSala } from "@/lib/types";
 
 const CURSOS_PADRAO = ["Análise e Desenvolvimento de Sistemas (ADS)", "Engenharia de Software", "Engenharia da Computação"];
 
@@ -37,7 +37,12 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
     primeira_aquecimento: base?.primeira_aquecimento ?? true,
     ativa: sala?.ativa ?? true,
     cursos: base?.cursos ?? [...CURSOS_PADRAO],
+    tipo: (base?.tipo ?? "individual") as TipoSala,
+    equipe_min: String(base?.equipe_min ?? 2),
+    equipe_max: String(base?.equipe_max ?? 3),
   }));
+  const classe = f.tipo === "classe";
+  const tipoTravado = !!sala && sala.total_alunos > 0;
   const [local, setLocal] = useState(() => localDaSala(base));
   const [novoCurso, setNovoCurso] = useState("");
   const eu = useEquipe();
@@ -67,6 +72,10 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
       setErro(geo);
       return;
     }
+    if (f.tipo === "equipe" && Number(f.equipe_min) > Number(f.equipe_max)) {
+      setErro("O mínimo de membros da equipe não pode passar do máximo.");
+      return;
+    }
     setSalvando(true);
     setErro(null);
     const corpo = {
@@ -81,6 +90,8 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
       primeira_aquecimento: f.primeira_aquecimento,
       ativa: f.ativa,
       cursos: f.cursos,
+      tipo: f.tipo,
+      ...(f.tipo === "equipe" ? { equipe_min: Number(f.equipe_min), equipe_max: Number(f.equipe_max) } : {}),
       ...(sala ? {} : { rascunho, professor_id: responsavel, questao_ids: questaoIds ?? [] }),
     };
     try {
@@ -99,7 +110,58 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
     <form onSubmit={salvar} className="space-y-4">
       {erro && <Alerta>{erro}</Alerta>}
       {!sala && <SeletorResponsavel valor={responsavel} onChange={setResponsavel} />}
-      <Campo rotulo="Nome da maratona">
+      <fieldset>
+        <legend className="mb-1 text-sm font-medium text-slate-700">Tipo</legend>
+        <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Tipo da sala">
+          {TIPOS_SALA.map((t) => {
+            const ativo = f.tipo === t.valor;
+            return (
+              <button
+                key={t.valor}
+                type="button"
+                role="radio"
+                aria-checked={ativo}
+                disabled={tipoTravado && !ativo}
+                onClick={() => setF({ ...f, tipo: t.valor })}
+                className={`cursor-pointer rounded-lg border p-3 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                  ativo ? "border-sky-600 bg-sky-50 ring-2 ring-sky-600/30" : "border-slate-200 hover:border-slate-300"
+                }`}
+              >
+                <span className="block font-semibold text-slate-800">
+                  {t.icone} {t.rotulo}
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-500">{t.descricao}</span>
+              </button>
+            );
+          })}
+        </div>
+        {tipoTravado && <p className="mt-1 text-xs text-slate-500">O tipo não pode mudar: alunos já entraram.</p>}
+        {f.tipo === "equipe" && (
+          <div className="mt-3 grid max-w-md grid-cols-2 gap-4">
+            <Campo rotulo="Mínimo de membros" dica="Contando quem cadastra a equipe.">
+              <Entrada
+                type="number"
+                min={1}
+                max={10}
+                required
+                value={f.equipe_min}
+                onChange={(e) => setF({ ...f, equipe_min: e.target.value })}
+              />
+            </Campo>
+            <Campo rotulo="Máximo de membros">
+              <Entrada
+                type="number"
+                min={1}
+                max={10}
+                required
+                value={f.equipe_max}
+                onChange={(e) => setF({ ...f, equipe_max: e.target.value })}
+              />
+            </Campo>
+          </div>
+        )}
+      </fieldset>
+      <Campo rotulo={classe ? "Nome da classe" : "Nome da maratona"}>
         <Entrada required maxLength={120} value={f.nome} onChange={(e) => setF({ ...f, nome: e.target.value })} />
       </Campo>
       <div className="grid gap-4 sm:grid-cols-3">
@@ -128,28 +190,37 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
         </Campo>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Campo rotulo="Bloquear após N infrações" dica="Vazio = nunca bloquear automaticamente (só pausa).">
-          <Entrada
-            type="number"
-            min={1}
-            max={100}
-            value={f.max_infracoes}
-            onChange={(e) => setF({ ...f, max_infracoes: e.target.value })}
-          />
-        </Campo>
-        <div className="space-y-2 pt-6">
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={f.exigir_liberacao_professor}
-              onChange={(e) => setF({ ...f, exigir_liberacao_professor: e.target.checked })}
+        {classe ? (
+          <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+            <strong>Classe:</strong> sem anti-cheat (o aluno não precisa ficar em tela cheia e pode consultar material),
+            sem penalidade e sem classificação.
+          </p>
+        ) : (
+          <Campo rotulo="Bloquear após N infrações" dica="Vazio = nunca bloquear automaticamente (só pausa).">
+            <Entrada
+              type="number"
+              min={1}
+              max={100}
+              value={f.max_infracoes}
+              onChange={(e) => setF({ ...f, max_infracoes: e.target.value })}
             />
-            <span>
-              <strong>Só o professor despausa</strong>
-              <span className="block text-xs text-slate-500">Após uma infração, o aluno espera você liberar no painel.</span>
-            </span>
-          </label>
+          </Campo>
+        )}
+        <div className="space-y-2 pt-6">
+          {!classe && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={f.exigir_liberacao_professor}
+                onChange={(e) => setF({ ...f, exigir_liberacao_professor: e.target.checked })}
+              />
+              <span>
+                <strong>Só o professor despausa</strong>
+                <span className="block text-xs text-slate-500">Após uma infração, o aluno espera você liberar no painel.</span>
+              </span>
+            </label>
+          )}
           <label className="flex items-start gap-2 text-sm">
             <input
               type="checkbox"

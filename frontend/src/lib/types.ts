@@ -12,6 +12,36 @@ export type Status =
   | "output_limit_exceeded";
 export type TipoInfracao = "tab_hidden" | "fullscreen_exit" | "window_blur" | "paste" | "blocked_shortcut" | "screenshot";
 
+/** individual: maratona individual · equipe: maratona em equipe (1 computador) · classe: aula sem penalidade. */
+export type TipoSala = "individual" | "equipe" | "classe";
+export const TIPOS_SALA: { valor: TipoSala; rotulo: string; icone: string; descricao: string }[] = [
+  {
+    valor: "individual",
+    rotulo: "Maratona individual",
+    icone: "🏃",
+    descricao: "Cada aluno no seu computador. Placar, penalidade por erro e anti-cheat.",
+  },
+  {
+    valor: "equipe",
+    rotulo: "Maratona em equipe",
+    icone: "👥",
+    descricao: "Um computador por equipe: nome da equipe e nome e RA de cada membro.",
+  },
+  {
+    valor: "classe",
+    rotulo: "Classe",
+    icone: "📚",
+    descricao: "Atividades com começo e fim, individual. Sem penalidade, sem placar e sem anti-cheat.",
+  },
+];
+
+export interface Membro {
+  nome_completo: string;
+  ra: string;
+  curso: string;
+  periodo: number;
+}
+
 // ------------------------------------------------------------- aluno
 export interface SalaResumo {
   id: number;
@@ -22,6 +52,7 @@ export interface SalaResumo {
   max_tentativas: number;
   exigir_liberacao_professor: boolean;
   encerrada_pelo_professor?: boolean;
+  tipo?: TipoSala;
 }
 
 export interface SalaPublica {
@@ -36,6 +67,9 @@ export interface SalaPublica {
   exige_localizacao?: boolean;
   geo_raio_m?: number | null;
   geo_descricao?: string | null;
+  tipo?: TipoSala;
+  equipe_min?: number | null;
+  equipe_max?: number | null;
 }
 
 export interface SessaoAluno {
@@ -206,6 +240,9 @@ export interface Sala {
   geo_lng?: number | null;
   geo_raio_m?: number | null;
   geo_descricao?: string | null;
+  tipo?: TipoSala;
+  equipe_min?: number | null;
+  equipe_max?: number | null;
   professor_id: number;
   professor_nome: string;
   criado_em?: string | null;
@@ -242,6 +279,8 @@ export interface AlunoPainel {
   finalizado_em: string | null;
   online: boolean;
   criado_em: string;
+  /** Maratona em equipe: os integrantes (o 1º é quem cadastrou). */
+  membros?: Membro[];
 }
 
 export interface Infracao {
@@ -266,6 +305,7 @@ export interface PlacarLinha {
   nota_professor?: number | null;
   zerado?: boolean;
   penalidade_s: number;
+  membros?: Membro[];
   questoes: { numero: number; aquecimento?: boolean; aceita: boolean; tentativas: number; segundos: number | null }[];
 }
 

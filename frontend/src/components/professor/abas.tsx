@@ -18,6 +18,7 @@ import { dataHora, formatarNota, hms, INFRACAO, plural } from "@/lib/format";
 import type {
   AlunoPainel,
   Infracao,
+  Membro,
   PlacarLinha,
   QuestaoResumo,
   RelatorioSincronizacao,
@@ -186,7 +187,7 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
       <Tabela>
         <thead className="bg-slate-50">
           <tr>
-            <th className={th}>Aluno</th>
+            <th className={th}>{sala.tipo === "equipe" ? "Equipe" : "Aluno"}</th>
             <th className={th}>RA</th>
             <th className={th}>Curso / Período</th>
             <th className={th}>Faixa</th>
@@ -220,10 +221,19 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
                 >
                   {a.nome_completo}
                 </button>
+                {!!a.membros?.length && <ListaMembros membros={a.membros} comRa={false} />}
               </td>
-              <td className={`${td} font-mono`}>{a.ra}</td>
+              <td className={`${td} font-mono`}>
+                {a.membros?.length ? a.membros.map((m) => <span key={m.ra} className="block">{m.ra}</span>) : a.ra}
+              </td>
               <td className={td}>
-                {a.curso} · {a.periodo}º
+                {a.membros?.length
+                  ? a.membros.map((m) => (
+                      <span key={m.ra} className="block whitespace-nowrap">
+                        {m.curso} · {m.periodo}º
+                      </span>
+                    ))
+                  : `${a.curso} · ${a.periodo}º`}
               </td>
               <td className={td}>
                 <SeloFaixa faixa={a.faixa} preta={a.faixa_preta} />
@@ -403,6 +413,19 @@ export function AbaAlunos({ sala }: { sala: Sala }) {
 const MOTIVO_ENCERRADA = "A maratona foi encerrada: as ações estão bloqueadas. Reabra a prova para liberar.";
 
 // ================================================================== placar
+/** Integrantes de uma equipe, embaixo do nome dela. */
+function ListaMembros({ membros, comRa = true }: { membros: Membro[]; comRa?: boolean }) {
+  return (
+    <ul className="mt-0.5 text-xs font-normal text-slate-500">
+      {membros.map((m) => (
+        <li key={m.ra}>
+          {m.nome_completo} {comRa && <span className="font-mono text-slate-400">{m.ra}</span>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function AbaPlacar({ sala }: { sala: Sala }) {
   const { dados: placar, erro } = useDados<PlacarLinha[]>(
     `/professor/salas/${sala.id}/placar`,
@@ -413,6 +436,7 @@ export function AbaPlacar({ sala }: { sala: Sala }) {
     questaoId?: number;
   } | null>(null);
   const aquecimento = sala.primeira_aquecimento && sala.questoes.length > 1 ? 1 : null; // não vale nota
+  const classe = sala.tipo === "classe"; // classe: sem classificação nem penalidade
   if (!placar) return erro ? <Alerta>{erro}</Alerta> : <Carregando />;
   if (placar.length === 0) return <Vazio texto="Sem participantes ainda." />;
   return (
@@ -423,8 +447,8 @@ export function AbaPlacar({ sala }: { sala: Sala }) {
       <Tabela>
         <thead className="bg-slate-50">
           <tr>
-            <th className={th}>#</th>
-            <th className={th}>Aluno</th>
+            {!classe && <th className={th}>#</th>}
+            <th className={th}>{sala.tipo === "equipe" ? "Equipe" : "Aluno"}</th>
             <th className={th}>Faixa</th>
             {sala.questoes.map((q) => (
               <th
@@ -438,13 +462,13 @@ export function AbaPlacar({ sala }: { sala: Sala }) {
             ))}
             <th className={`${th} text-center`}>Resolvidas</th>
             <th className={`${th} text-center`}>Nota</th>
-            <th className={th}>Penalidade</th>
+            {!classe && <th className={th}>Penalidade</th>}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
           {placar.map((l) => (
             <tr key={l.aluno_id}>
-              <td className={`${td} font-bold`}>{l.posicao}º</td>
+              {!classe && <td className={`${td} font-bold`}>{l.posicao}º</td>}
               <td className={td}>
                 <button
                   type="button"
@@ -454,7 +478,11 @@ export function AbaPlacar({ sala }: { sala: Sala }) {
                 >
                   {l.nome_completo}
                 </button>{" "}
-                <span className="font-mono text-xs text-slate-400">{l.ra}</span>
+                {l.membros?.length ? (
+                  <ListaMembros membros={l.membros} />
+                ) : (
+                  <span className="font-mono text-xs text-slate-400">{l.ra}</span>
+                )}
               </td>
               <td className={td}>
                 <SeloFaixa faixa={l.faixa} preta={l.faixa_preta} />
@@ -497,7 +525,7 @@ export function AbaPlacar({ sala }: { sala: Sala }) {
               >
                 {formatarNota(l.nota)}
               </td>
-              <td className={`${td} font-mono`}>{hms(l.penalidade_s)}</td>
+              {!classe && <td className={`${td} font-mono`}>{hms(l.penalidade_s)}</td>}
             </tr>
           ))}
         </tbody>

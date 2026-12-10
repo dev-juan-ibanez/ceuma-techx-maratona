@@ -52,6 +52,7 @@ from app.schemas.professor import (
     DefinirQuestoesIn,
     EncerrarAlunoIn,
     InfracaoOut,
+    MembroOut,
     NotaProfessorIn,
     PlacarLinhaOut,
     QuestaoIn,
@@ -155,6 +156,9 @@ def _sala_out(db: DB, s: Sala) -> SalaOut:
         encerrada_em=como_utc(s.encerrada_em) if s.encerrada_em else None,
         cursos=s.cursos,
         rascunho=s.rascunho,
+        tipo=s.tipo,
+        equipe_min=s.equipe_min,
+        equipe_max=s.equipe_max,
         geo_lat=s.geo_lat,
         geo_lng=s.geo_lng,
         geo_raio_m=s.geo_raio_m,
@@ -350,6 +354,7 @@ def criar_sala(dados: SalaIn, prof: ProfessorAtual, db: DB) -> SalaOut:
             **dados.model_dump(exclude={"professor_id", "questao_ids"}),
             questoes=[SalaQuestao(questao_id=qid, ordem=i) for i, qid in enumerate(dados.questao_ids)],
         )
+        _regras_do_tipo(sala)
         db.add(sala)
         try:
             db.commit()
@@ -359,7 +364,8 @@ def criar_sala(dados: SalaIn, prof: ProfessorAtual, db: DB) -> SalaOut:
                 "sala.criar",
                 f'Criou a sala "{sala.nome}" ({sala.codigo})'
                 + (f" com {len(dados.questao_ids)} questão(ões)" if dados.questao_ids else "")
-                + (" como rascunho" if sala.rascunho else ""),
+                + (" como rascunho" if sala.rascunho else "")
+                + (f" ({_ROTULO_TIPO[sala.tipo]})" if sala.tipo != "individual" else ""),
                 sala_id=sala.id,
             )
             return _sala_out(db, _sala_do_prof(db, prof, sala.id))
@@ -389,6 +395,10 @@ def atualizar_sala(sala_id: int, dados: SalaPatch, prof: ProfessorAtual, db: DB)
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "A ordem das questões não pode mudar depois que alunos entraram na sala"
             )
+    if campos.get("tipo") not in (None, s.tipo) and db.scalar(
+        select(func.count()).select_from(Aluno).where(Aluno.sala_id == s.id)
+    ):
+        raise HTTPException(status.HTTP_409_CONFLICT, "O tipo da sala não pode mudar depois que alunos entraram")
     # Local da prova: os três campos juntos (valores para ligar, null para desligar).
     if any(c in campos for c in _GEO):
         trio = [campos.get(c) for c in _GEO]
@@ -407,6 +417,15 @@ def atualizar_sala(sala_id: int, dados: SalaPatch, prof: ProfessorAtual, db: DB)
         ):
             mudancas[campo] = {"de": _valor_log(antes), "para": _valor_log(valor)}
         setattr(s, campo, valor)
+    if s.em_equipe:
+        s.equipe_min = s.equipe_min or 2
+        s.equipe_max = s.equipe_max or max(3, s.equipe_min)
+        if s.equipe_min > s.equipe_max:
+            db.rollback()
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "O mínimo de membros da equipe não pode passar do máximo"
+            )
+    _regras_do_tipo(s)
     db.commit()
     if mudancas:
         nomes = ", ".join(dict.fromkeys(_ROTULOS_SALA.get(c, c) for c in mudancas))
@@ -426,12 +445,27 @@ _ROTULOS_SALA = {
     "embaralhar_questoes": "embaralhar questões",
     "primeira_aquecimento": "1ª questão de aquecimento",
     "cursos": "cursos",
+    "tipo": "tipo",
+    "equipe_min": "tamanho da equipe",
+    "equipe_max": "tamanho da equipe",
     "geo_lat": "local da prova",
     "geo_lng": "local da prova",
     "geo_raio_m": "raio do local",
     "geo_descricao": "descrição do local",
 }
 _GEO = ("geo_lat", "geo_lng", "geo_raio_m")
+_ROTULO_TIPO = {"individual": "maratona individual", "equipe": "maratona em equipe", "classe": "classe"}
+
+
+def _regras_do_tipo(s: Sala) -> None:
+    """Classe não tem anti-cheat (nem limite de infrações); só a equipe tem tamanho de equipe."""
+    if s.classe:
+        s.max_infracoes = None
+        s.exigir_liberacao_professor = False
+    if not s.em_equipe:
+        s.equipe_min = s.equipe_max = None
+
+
 _PODEM_SER_NULOS = {"max_infracoes", *_GEO, "geo_descricao"}
 
 
@@ -466,6 +500,9 @@ def duplicar_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> SalaOut:
             embaralhar_questoes=s.embaralhar_questoes,
             primeira_aquecimento=s.primeira_aquecimento,
             cursos=list(s.cursos),
+            tipo=s.tipo,
+            equipe_min=s.equipe_min,
+            equipe_max=s.equipe_max,
             geo_lat=s.geo_lat,
             geo_lng=s.geo_lng,
             geo_raio_m=s.geo_raio_m,
@@ -633,7 +670,9 @@ def excluir_sala(sala_id: int, prof: ProfessorAtual, db: DB) -> Response:
 @router.get("/salas/{sala_id}/alunos", response_model=list[AlunoPainelOut])
 def listar_alunos(sala_id: int, prof: ProfessorAtual, db: DB) -> list[AlunoPainelOut]:
     s = _sala_do_prof(db, prof, sala_id)
-    alunos = db.scalars(select(Aluno).where(Aluno.sala_id == s.id).order_by(Aluno.nome_completo)).all()
+    alunos = db.scalars(
+        select(Aluno).where(Aluno.sala_id == s.id).order_by(Aluno.nome_completo).options(selectinload(Aluno.membros))
+    ).all()
     infr = dict(
         db.execute(
             select(Infracao.aluno_id, func.count()).join(Aluno).where(Aluno.sala_id == s.id).group_by(Infracao.aluno_id)
@@ -683,9 +722,14 @@ def listar_alunos(sala_id: int, prof: ProfessorAtual, db: DB) -> list[AlunoPaine
             finalizado_em=_ts(a.finalizado_em),
             online=bool(a.ultimo_acesso_em and agora - como_utc(a.ultimo_acesso_em) < timedelta(seconds=20)),
             criado_em=como_utc(a.criado_em),
+            membros=[_membro_out(m) for m in a.membros],
         )
         for a in alunos
     ]
+
+
+def _membro_out(m) -> MembroOut:
+    return MembroOut(nome_completo=m.nome_completo, ra=m.ra, curso=m.curso, periodo=m.periodo)
 
 
 def _acao_aluno(

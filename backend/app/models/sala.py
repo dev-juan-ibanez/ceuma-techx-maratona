@@ -31,6 +31,14 @@ CURSOS_PADRAO = [
     "Engenharia de Software",
     "Engenharia da Computação",
 ]
+# Tipo da atividade:
+# - "individual": maratona individual (placar ICPC, penalidade, anti-cheat);
+# - "equipe": maratona em equipe, um computador por equipe (o "aluno" da sala é a equipe,
+#   e os membros ficam em MembroEquipe);
+# - "classe": aula com atividades, individual, sem penalidade, sem placar e sem anti-cheat.
+TIPOS_SALA = ("individual", "equipe", "classe")
+EQUIPE_MIN_PADRAO = 2
+EQUIPE_MAX_PADRAO = 3
 # A sala aceita alunos (sala de espera) a partir de X minutos antes do início agendado.
 ENTRADA_ANTECEDENCIA_MIN = 30
 
@@ -66,11 +74,24 @@ class Sala(Base, TimestampMixin):
     rascunho: Mapped[bool] = mapped_column(default=False, server_default=sa_false())
     # Cursos que o aluno pode escolher no cadastro.
     cursos: Mapped[list[str]] = mapped_column(JSON, default=lambda: list(CURSOS_PADRAO))
+    tipo: Mapped[str] = mapped_column(String(20), default="individual", server_default="individual")
+    # Tamanho das equipes (só no tipo "equipe"), contando quem cadastra.
+    equipe_min: Mapped[int | None] = mapped_column(SmallInteger)
+    equipe_max: Mapped[int | None] = mapped_column(SmallInteger)
     # Local da prova: só entra quem estiver a até geo_raio_m metros deste ponto. None = sem restrição.
     geo_lat: Mapped[float | None] = mapped_column(Float)
     geo_lng: Mapped[float | None] = mapped_column(Float)
     geo_raio_m: Mapped[int | None] = mapped_column(Integer)
     geo_descricao: Mapped[str | None] = mapped_column(String(200))  # ex.: "Ceuma Renascença, São Luís - MA"
+
+    @property
+    def em_equipe(self) -> bool:
+        return self.tipo == "equipe"
+
+    @property
+    def classe(self) -> bool:
+        """Aula: sem penalidade, sem placar e sem anti-cheat."""
+        return self.tipo == "classe"
 
     @property
     def exige_localizacao(self) -> bool:

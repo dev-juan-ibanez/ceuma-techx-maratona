@@ -148,6 +148,21 @@ def _validar_cursos(v: list[str] | None) -> list[str] | None:
     return limpos
 
 
+TipoSala = Literal["individual", "equipe", "classe"]
+
+
+def _validar_tipo(dados):
+    """Equipe: tamanho mínimo e máximo coerentes (padrão 2 a 3). Outros tipos: sem tamanho."""
+    if dados.tipo == "equipe":
+        dados.equipe_min = dados.equipe_min or 2
+        dados.equipe_max = dados.equipe_max or max(3, dados.equipe_min)
+        if dados.equipe_min > dados.equipe_max:
+            raise ValueError("O mínimo de membros da equipe não pode passar do máximo")
+    elif dados.tipo is not None:
+        dados.equipe_min = dados.equipe_max = None
+    return dados
+
+
 def _validar_geo(dados):
     """Local da prova: latitude, longitude e raio vêm juntos (ou nenhum, para desligar)."""
     trio = (dados.geo_lat, dados.geo_lng, dados.geo_raio_m)
@@ -169,6 +184,9 @@ class SalaIn(BaseModel):
     primeira_aquecimento: bool = True
     cursos: list[str] = Field(default_factory=lambda: list(CURSOS_PADRAO), max_length=30)
     rascunho: bool = False  # em preparação: invisível para os alunos até publicar
+    tipo: TipoSala = "individual"
+    equipe_min: int | None = Field(default=None, ge=1, le=10)
+    equipe_max: int | None = Field(default=None, ge=1, le=10)
     # Local da prova (opcional): latitude, longitude e raio em metros. Os três juntos ou nenhum.
     geo_lat: float | None = Field(default=None, ge=-90, le=90)
     geo_lng: float | None = Field(default=None, ge=-180, le=180)
@@ -179,7 +197,7 @@ class SalaIn(BaseModel):
     questao_ids: list[int] = Field(default_factory=list, max_length=50)
 
     _cursos = field_validator("cursos")(classmethod(lambda cls, v: _validar_cursos(v)))
-    _geo = model_validator(mode="after")(lambda self: _validar_geo(self))
+    _geo = model_validator(mode="after")(lambda self: _validar_tipo(_validar_geo(self)))
 
     @field_validator("inicio_em")
     @classmethod
@@ -201,6 +219,9 @@ class SalaPatch(BaseModel):
     primeira_aquecimento: bool | None = None
     cursos: list[str] | None = Field(default=None, max_length=30)
     rascunho: bool | None = None
+    tipo: TipoSala | None = None
+    equipe_min: int | None = Field(default=None, ge=1, le=10)
+    equipe_max: int | None = Field(default=None, ge=1, le=10)
     # Local da prova (opcional): latitude, longitude e raio em metros. Os três juntos ou nenhum.
     geo_lat: float | None = Field(default=None, ge=-90, le=90)
     geo_lng: float | None = Field(default=None, ge=-180, le=180)
@@ -242,6 +263,9 @@ class SalaOut(BaseModel):
     encerrada_em: datetime | None
     cursos: list[str]
     rascunho: bool
+    tipo: TipoSala = "individual"
+    equipe_min: int | None = None
+    equipe_max: int | None = None
     geo_lat: float | None = None
     geo_lng: float | None = None
     geo_raio_m: int | None = None
@@ -265,6 +289,13 @@ class DefinirQuestoesIn(BaseModel):
 
 
 # ------------------------------------------------------------------ acompanhamento
+class MembroOut(BaseModel):
+    nome_completo: str
+    ra: str
+    curso: str
+    periodo: int
+
+
 class AlunoPainelOut(BaseModel):
     id: int
     nome_completo: str
@@ -292,6 +323,7 @@ class AlunoPainelOut(BaseModel):
     finalizado_em: datetime | None
     online: bool  # acessou nos últimos 20 s (o front do aluno faz polling a cada 5 s)
     criado_em: datetime
+    membros: list[MembroOut] = []  # maratona em equipe: os integrantes (o 1º é quem cadastrou)
 
 
 class InfracaoOut(BaseModel):
@@ -325,6 +357,7 @@ class PlacarLinhaOut(BaseModel):
     zerado: bool = False
     penalidade_s: int
     questoes: list[PlacarQuestaoOut]
+    membros: list[MembroOut] = []
 
 
 class SubmissaoProfOut(BaseModel):

@@ -12,6 +12,7 @@ import {
   Carregando,
   Entrada,
   SeloSituacao,
+  SeloTipo,
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { dataHora, plural, SITUACAO } from "@/lib/format";
@@ -446,7 +447,10 @@ export default function Salas() {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <h2 className="font-semibold">{s.nome}</h2>
-                        <SeloSituacao situacao={s.situacao} />
+                        <div className="flex flex-wrap justify-end gap-1">
+                          <SeloTipo tipo={s.tipo} />
+                          <SeloSituacao situacao={s.situacao} />
+                        </div>
                       </div>
                       <div className="mt-3 font-mono text-3xl font-black tracking-[0.25em] text-sky-800">
                         {s.codigo}

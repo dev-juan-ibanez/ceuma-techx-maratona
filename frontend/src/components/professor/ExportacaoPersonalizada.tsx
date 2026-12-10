@@ -20,6 +20,14 @@ const PRESETS: { nome: string; colunas: string[]; ordem: "nome" | "classificacao
   { nome: "Classificação", colunas: ["posicao", "nome", "ra", "resolvidas", "nota_automatica", "penalidade"], ordem: "classificacao" },
 ];
 const PADRAO = PRESETS[0];
+
+/** Colunas que não fazem sentido no tipo da sala (ex.: classe não tem classificação). */
+function naoSeAplica(sala: Sala): Set<string> {
+  const fora = new Set<string>();
+  if (sala.tipo !== "equipe") fora.add("equipe");
+  if (sala.tipo === "classe") ["posicao", "penalidade", "infracoes"].forEach((c) => fora.add(c));
+  return fora;
+}
 const PREFS = "exportacao:colunas";
 
 /**
@@ -64,11 +72,16 @@ export default function ExportacaoPersonalizada({ sala }: { sala: Sala }) {
     lembrar(p.colunas, p.ordem);
   }
 
+  const fora = naoSeAplica(sala);
+  const classe = sala.tipo === "classe";
+  const efetivas = marcadas.filter((c) => !fora.has(c));
+  const ordemEfetiva = classe ? "nome" : ordem;
+
   async function baixar() {
     setErro(null);
     setBaixando(true);
     try {
-      const q = new URLSearchParams({ colunas: marcadas.join(","), ordem });
+      const q = new URLSearchParams({ colunas: efetivas.join(","), ordem: ordemEfetiva });
       await baixarArquivo(`/professor/salas/${sala.id}/exportar.csv?${q}`, `alunos-${sala.codigo}.csv`);
     } catch (err) {
       setErro(err instanceof ApiError ? err.message : "Erro ao exportar");
@@ -81,16 +94,19 @@ export default function ExportacaoPersonalizada({ sala }: { sala: Sala }) {
     <section className="rounded-lg border border-sky-200 bg-white p-4" aria-label="Planilha personalizada">
       <h3 className="font-semibold">Planilha personalizada (CSV)</h3>
       <p className="mt-1 text-sm text-slate-500">
-        Uma linha por aluno, só com as colunas que você marcar. Abre no Excel. Para lançar as notas no sistema da
-        faculdade, use o primeiro atalho.
+        {sala.tipo === "equipe"
+          ? "Uma linha por membro de cada equipe (todos com a nota da equipe), "
+          : "Uma linha por aluno, "}
+        só com as colunas que você marcar. Abre no Excel. Para lançar as notas no sistema da faculdade, use o primeiro
+        atalho.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {PRESETS.map((p) => (
+        {PRESETS.filter((p) => !(classe && p.ordem === "classificacao")).map((p) => (
           <button
             key={p.nome}
             type="button"
             onClick={() => aplicar(p)}
-            className="rounded-full bg-sky-50 px-3 py-1 text-xs font-medium text-sky-800 ring-1 ring-sky-200 hover:bg-sky-100"
+            className="cursor-pointer rounded-full bg-sky-50 px-3 py-1 text-xs font-medium text-sky-800 ring-1 ring-sky-200 hover:bg-sky-100"
           >
             {p.nome}
           </button>
@@ -103,7 +119,7 @@ export default function ExportacaoPersonalizada({ sala }: { sala: Sala }) {
         <fieldset className="mt-4">
           <legend className="text-sm font-medium text-slate-700">Colunas</legend>
           <div className="mt-2 grid gap-x-4 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
-            {colunas.map((c) => (
+            {colunas.filter((c) => !fora.has(c.chave)).map((c) => (
               <label key={c.chave} className="flex cursor-pointer items-center gap-2 text-sm">
                 <input
                   type="checkbox"
@@ -118,7 +134,7 @@ export default function ExportacaoPersonalizada({ sala }: { sala: Sala }) {
         </fieldset>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-4">
-        <label className="flex items-center gap-2 text-sm">
+        <label className={`flex items-center gap-2 text-sm ${classe ? "hidden" : ""}`}>
           Ordem:
           <select
             aria-label="Ordem das linhas"
@@ -134,8 +150,8 @@ export default function ExportacaoPersonalizada({ sala }: { sala: Sala }) {
             <option value="classificacao">Classificação</option>
           </select>
         </label>
-        <Botao onClick={() => void baixar()} carregando={baixando} disabled={marcadas.length === 0}>
-          Baixar planilha ({marcadas.length} {marcadas.length === 1 ? "coluna" : "colunas"})
+        <Botao onClick={() => void baixar()} carregando={baixando} disabled={efetivas.length === 0}>
+          Baixar planilha ({efetivas.length} {efetivas.length === 1 ? "coluna" : "colunas"})
         </Botao>
       </div>
       {erro && (

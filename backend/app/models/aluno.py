@@ -14,7 +14,10 @@ if TYPE_CHECKING:
 
 
 class Aluno(Base, TimestampMixin):
-    """Participante de UMA sala (o cadastro é por sala, estilo Kahoot)."""
+    """Participante de UMA sala (o cadastro é por sala, estilo Kahoot).
+
+    Na maratona em equipe, o participante é a EQUIPE: nome_completo é o nome da equipe, ra/curso/
+    período são do membro que cadastrou (o 1º), e todos os membros ficam em `membros`."""
 
     __tablename__ = "alunos"
     __table_args__ = (
@@ -65,3 +68,27 @@ class Aluno(Base, TimestampMixin):
     sala: Mapped["Sala"] = relationship(back_populates="alunos")
     submissoes: Mapped[list["Submissao"]] = relationship(back_populates="aluno", cascade="all, delete-orphan")
     infracoes: Mapped[list["Infracao"]] = relationship(back_populates="aluno", cascade="all, delete-orphan")
+    membros: Mapped[list["MembroEquipe"]] = relationship(
+        back_populates="equipe", cascade="all, delete-orphan", order_by="MembroEquipe.ordem"
+    )
+
+
+class MembroEquipe(Base):
+    """Integrante de uma equipe (maratona em equipe). O RA é único na sala, entre todas as equipes."""
+
+    __tablename__ = "membros_equipe"
+    __table_args__ = (
+        UniqueConstraint("sala_id", "ra", name="uq_membro_sala_ra"),
+        CheckConstraint("periodo BETWEEN 1 AND 20", name="ck_membro_periodo"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    aluno_id: Mapped[int] = mapped_column(ForeignKey("alunos.id", ondelete="CASCADE"), index=True)
+    sala_id: Mapped[int] = mapped_column(ForeignKey("salas.id", ondelete="CASCADE"))
+    ordem: Mapped[int] = mapped_column(SmallInteger)
+    nome_completo: Mapped[str] = mapped_column(String(150))
+    ra: Mapped[str] = mapped_column(String(30))
+    curso: Mapped[str] = mapped_column(String(120))
+    periodo: Mapped[int] = mapped_column(SmallInteger)
+
+    equipe: Mapped["Aluno"] = relationship(back_populates="membros")

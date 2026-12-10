@@ -8,13 +8,13 @@ from datetime import UTC
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.nota import calcular_nota
 from app.models import Aluno, Infracao, Sala, StatusSubmissao, Submissao
 from app.models.base import como_utc
 from app.models.enums import OrigemEnvio, TipoInfracao, rotulo_faixa
-from app.schemas.professor import PlacarLinhaOut, PlacarQuestaoOut
+from app.schemas.professor import MembroOut, PlacarLinhaOut, PlacarQuestaoOut
 
 PENALIDADE_ERRO_S = 20 * 60  # ICPC: 20 min por envio errado antes do Accepted
 STATUS_PT = {
@@ -38,7 +38,14 @@ def hms(segundos: int | None) -> str:
 
 
 def _dados(db: Session, sala: Sala) -> tuple[list[Aluno], list[Submissao]]:
-    alunos = list(db.scalars(select(Aluno).where(Aluno.sala_id == sala.id).order_by(Aluno.nome_completo)))
+    alunos = list(
+        db.scalars(
+            select(Aluno)
+            .where(Aluno.sala_id == sala.id)
+            .order_by(Aluno.nome_completo)
+            .options(selectinload(Aluno.membros))
+        )
+    )
     subs = list(
         db.scalars(
             select(Submissao)
@@ -72,7 +79,8 @@ def montar_placar(db: Session, sala: Sala) -> list[PlacarLinhaOut]:
                 )
                 if sq.questao_id != aquecimento:  # a de aquecimento não conta nem penaliza
                     resolvidas += 1
-                    penalidade += ac.segundos_desde_inicio + erros * PENALIDADE_ERRO_S
+                    if not sala.classe:  # classe (aula) não tem penalidade
+                        penalidade += ac.segundos_desde_inicio + erros * PENALIDADE_ERRO_S
             colunas.append(
                 PlacarQuestaoOut(
                     numero=sq.numero,
@@ -99,6 +107,9 @@ def montar_placar(db: Session, sala: Sala) -> list[PlacarLinhaOut]:
             zerado=a.zerado,
             penalidade_s=p,
             questoes=cols,
+            membros=[
+                MembroOut(nome_completo=m.nome_completo, ra=m.ra, curso=m.curso, periodo=m.periodo) for m in a.membros
+            ],
         )
         for i, (r, p, a, cols) in enumerate(linhas)
     ]
@@ -220,6 +231,7 @@ COLUNAS_EXPORTACAO: dict[str, str] = {
     "posicao": "Posição",
     "nome": "Nome",
     "ra": "RA",
+    "equipe": "Equipe",
     "curso": "Curso",
     "periodo": "Período",
     "faixa": "Faixa",
@@ -238,10 +250,21 @@ COLUNAS_EXPORTACAO: dict[str, str] = {
 }
 
 
+def _pessoas(a: Aluno) -> list[tuple[str, str, str, int]]:
+    """(nome, RA, curso, período) de cada pessoa do participante: na equipe, cada membro
+    (todos recebem a nota da equipe); no individual, o próprio aluno."""
+    if a.membros:
+        return [(m.nome_completo, m.ra, m.curso, m.periodo) for m in a.membros]
+    return [(a.nome_completo, a.ra, a.curso, a.periodo)]
+
+
 def gerar_csv_exportacao(db: Session, sala: Sala, colunas: list[str], ordem: str = "classificacao") -> bytes:
-    """CSV de uma linha por aluno com as colunas escolhidas. ordem: "classificacao" ou "nome"."""
+    """CSV com as colunas escolhidas: uma linha por aluno (na equipe, uma por membro, com a nota
+    da equipe, para lançar a nota de cada RA). ordem: "classificacao" ou "nome"."""
     escolhidas = [c for c in COLUNAS_EXPORTACAO if c in colunas] or list(COLUNAS_EXPORTACAO)
-    alunos = {a.id: a for a in db.scalars(select(Aluno).where(Aluno.sala_id == sala.id))}
+    alunos = {
+        a.id: a for a in db.scalars(select(Aluno).where(Aluno.sala_id == sala.id).options(selectinload(Aluno.membros)))
+    }
     n_infracoes: dict[int, int] = defaultdict(int)
     for (aid,) in db.execute(select(Infracao.aluno_id).join(Aluno).where(Aluno.sala_id == sala.id)):
         n_infracoes[aid] += 1
@@ -249,63 +272,73 @@ def gerar_csv_exportacao(db: Session, sala: Sala, colunas: list[str], ordem: str
     for (aid,) in db.execute(select(Submissao.aluno_id).where(Submissao.sala_id == sala.id)):
         n_envios[aid] += 1
     placar = montar_placar(db, sala)
-    if ordem == "nome":
-        placar.sort(key=lambda linha: linha.nome_completo.lower())
     linhas = []
     for linha in placar:
         a = alunos[linha.aluno_id]
-        valores = {
-            "posicao": linha.posicao,
-            "nome": a.nome_completo,
-            "ra": a.ra,
-            "curso": a.curso,
-            "periodo": a.periodo,
-            "faixa": rotulo_faixa(a.faixa, a.faixa_preta),
-            "resolvidas": linha.resolvidas,
-            "total": sala.total_que_vale,
-            "nota_automatica": _num(linha.nota),
-            "nota_professor": _num(a.nota_professor),
-            "observacao": a.nota_professor_obs or "",
-            "avaliado_por": a.nota_professor_por or "",
-            "zerado": "Sim" if a.zerado else "Não",
-            "situacao": situacao_aluno(a, sala),
-            "motivo": a.motivo_encerramento or a.motivo_bloqueio or "",
-            "penalidade": hms(linha.penalidade_s),
-            "infracoes": n_infracoes[a.id],
-            "envios": n_envios[a.id],
-        }
-        linhas.append([valores[c] for c in escolhidas])
-    return _csv([COLUNAS_EXPORTACAO[c] for c in escolhidas], linhas)
+        for nome, ra, curso, periodo in _pessoas(a):
+            linhas.append((nome, _valores_exportacao(sala, linha, a, nome, ra, curso, periodo, n_infracoes, n_envios)))
+    if ordem == "nome":
+        linhas.sort(key=lambda t: t[0].lower())
+    return _csv([COLUNAS_EXPORTACAO[c] for c in escolhidas], [[v[c] for c in escolhidas] for _, v in linhas])
+
+
+def _valores_exportacao(sala, linha, a, nome, ra, curso, periodo, n_infracoes, n_envios) -> dict:
+    return {
+        "posicao": linha.posicao if not sala.classe else "",
+        "nome": nome,
+        "ra": ra,
+        "equipe": a.nome_completo if a.membros else "",
+        "curso": curso,
+        "periodo": periodo,
+        "faixa": rotulo_faixa(a.faixa, a.faixa_preta),
+        "resolvidas": linha.resolvidas,
+        "total": sala.total_que_vale,
+        "nota_automatica": _num(linha.nota),
+        "nota_professor": _num(a.nota_professor),
+        "observacao": a.nota_professor_obs or "",
+        "avaliado_por": a.nota_professor_por or "",
+        "zerado": "Sim" if a.zerado else "Não",
+        "situacao": situacao_aluno(a, sala),
+        "motivo": a.motivo_encerramento or a.motivo_bloqueio or "",
+        "penalidade": hms(linha.penalidade_s),
+        "infracoes": n_infracoes[a.id],
+        "envios": n_envios[a.id],
+    }
 
 
 def gerar_csv_notas(db: Session, sala: Sala) -> bytes:
     """Uma linha por aluno, na ordem da classificação, com a nota final (0 a 10, passos de 0,5)."""
-    alunos = {a.id: a for a in db.scalars(select(Aluno).where(Aluno.sala_id == sala.id))}
+    alunos = {
+        a.id: a for a in db.scalars(select(Aluno).where(Aluno.sala_id == sala.id).options(selectinload(Aluno.membros)))
+    }
     linhas = []
     for linha in montar_placar(db, sala):
         a = alunos[linha.aluno_id]
-        linhas.append(
-            [
-                linha.posicao,
-                a.nome_completo,
-                a.ra,
-                a.curso,
-                a.periodo,
-                rotulo_faixa(a.faixa, a.faixa_preta),
-                linha.resolvidas,
-                sala.total_que_vale,
-                f"{linha.nota:.1f}".replace(".", ","),  # vírgula decimal: Excel pt-BR
-                _num(a.nota_professor),
-                a.nota_professor_obs or "",
-                hms(linha.penalidade_s),
-                situacao_aluno(a, sala),
-            ]
-        )
+        for nome, ra, curso, periodo in _pessoas(a):
+            linhas.append(
+                [
+                    linha.posicao if not sala.classe else "",
+                    nome,
+                    ra,
+                    *([a.nome_completo] if sala.em_equipe else []),
+                    curso,
+                    periodo,
+                    rotulo_faixa(a.faixa, a.faixa_preta),
+                    linha.resolvidas,
+                    sala.total_que_vale,
+                    f"{linha.nota:.1f}".replace(".", ","),  # vírgula decimal: Excel pt-BR
+                    _num(a.nota_professor),
+                    a.nota_professor_obs or "",
+                    hms(linha.penalidade_s),
+                    situacao_aluno(a, sala),
+                ]
+            )
     return _csv(
         [
             "Posição",
             "Nome",
             "RA",
+            *(["Equipe"] if sala.em_equipe else []),
             "Curso",
             "Período",
             "Faixa",
@@ -395,7 +428,7 @@ def gerar_pdf(db: Session, sala: Sala) -> bytes:
 
     # Placar
     pdf.set_font("Helvetica", "B", 12)
-    pdf.cell(0, 8, "Classificação", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.cell(0, 8, "Resultado" if sala.classe else "Classificação", new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     pdf.set_font("Helvetica", "B", 8)
     larguras = [9, 56, 18, 14, 14, 16, 18, 45]
     cabecalho = ["#", "Nome", "RA", "Resolv.", "Nota", "N. prof.", "Penalid.", "Questões"]
@@ -408,13 +441,13 @@ def gerar_pdf(db: Session, sala: Sala) -> bytes:
         for w, t in zip(
             larguras,
             [
-                str(linha.posicao),
+                "" if sala.classe else str(linha.posicao),
                 linha.nome_completo[:34],
                 linha.ra,
                 str(linha.resolvidas),
                 f"{linha.nota:.1f}".replace(".", ","),
                 (_num(linha.nota_professor) or "-") + (" Z" if linha.zerado else ""),
-                hms(linha.penalidade_s),
+                "-" if sala.classe else hms(linha.penalidade_s),
                 qs,
             ],
             strict=False,
@@ -442,6 +475,14 @@ def gerar_pdf(db: Session, sala: Sala) -> bytes:
             new_x=XPos.LMARGIN,
             new_y=YPos.NEXT,
         )
+        if a.membros:
+            pdf.multi_cell(
+                0,
+                5,
+                _latin1("Membros: " + "; ".join(f"{m.nome_completo} (RA {m.ra}, {m.curso})" for m in a.membros)),
+                new_x=XPos.LMARGIN,
+                new_y=YPos.NEXT,
+            )
         pdf.cell(0, 5, _latin1(f"Situação: {situacao_aluno(a, sala)}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         motivo = a.motivo_encerramento or (a.motivo_bloqueio if a.bloqueado else None)
         if motivo:

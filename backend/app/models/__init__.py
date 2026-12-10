@@ -1,6 +1,6 @@
 """Importar todos os modelos aqui garante que o metadata (e o Alembic) enxerguem todas as tabelas."""
 
-from app.models.aluno import Aluno
+from app.models.aluno import Aluno, MembroEquipe
 from app.models.auditoria import RegistroAuditoria
 from app.models.base import Base
 from app.models.enums import Faixa, OrigemEnvio, Papel, SituacaoSala, StatusSubmissao, TipoInfracao
@@ -16,6 +16,7 @@ __all__ = [
     "CasoTeste",
     "Faixa",
     "Infracao",
+    "MembroEquipe",
     "OrigemEnvio",
     "Papel",
     "Professor",

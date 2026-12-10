@@ -141,3 +141,17 @@ export function Carregando({ texto = "Carregando..." }: { texto?: string }) {
     </div>
   );
 }
+
+/** Selo do tipo da sala (a maratona individual, que é o padrão, não ganha selo). */
+export function SeloTipo({ tipo }: { tipo?: "individual" | "equipe" | "classe" }) {
+  if (!tipo || tipo === "individual") return null;
+  return (
+    <span
+      className={`rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ${
+        tipo === "equipe" ? "bg-violet-50 text-violet-800 ring-violet-200" : "bg-teal-50 text-teal-800 ring-teal-200"
+      }`}
+    >
+      {tipo === "equipe" ? "👥 Em equipe" : "📚 Classe"}
+    </span>
+  );
+}

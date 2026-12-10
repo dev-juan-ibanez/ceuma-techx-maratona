@@ -9,7 +9,7 @@ import { ListaAuditoria } from "@/components/professor/Auditoria";
 import { AbaAlunos, AbaEnvios, AbaInfracoes, AbaPendrive, AbaPlacar, AbaQuestoes, AbaRelatorios } from "@/components/professor/abas";
 import { useConfirmar } from "@/components/Modal";
 import FormSala from "@/components/professor/FormSala";
-import { Alerta, Botao, Carregando, SeloSituacao } from "@/components/ui";
+import { Alerta, Botao, Carregando, SeloSituacao, SeloTipo } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { useEquipe } from "@/lib/equipe";
 import { dataHora, plural } from "@/lib/format";
@@ -145,6 +145,7 @@ export default function SalaPainel() {
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-bold">{sala.nome}</h1>
             <SeloSituacao situacao={sala.situacao} />
+            <SeloTipo tipo={sala.tipo} />
           </div>
           <p className="mt-1 text-sm text-slate-500">
             Início {dataHora(sala.inicio_em)} · {sala.duracao_minutos} min · {sala.max_tentativas} envios/questão ·{" "}
@@ -234,7 +235,10 @@ export default function SalaPainel() {
       </div>
 
       <nav className="flex gap-1 overflow-x-auto border-b border-slate-200">
-        {ABAS.filter(([chave]) => chave !== "historico" || eu.papel === "admin").map(([chave, rotulo]) => (
+        {ABAS.filter(
+          ([chave]) =>
+            (chave !== "historico" || eu.papel === "admin") && !(sala.tipo === "classe" && chave === "infracoes"),
+        ).map(([chave, rotulo]) => (
           <button
             key={chave}
             onClick={() => setAba(chave)}
@@ -242,7 +246,7 @@ export default function SalaPainel() {
               aba === chave ? "border-sky-600 text-sky-700" : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
-            {rotulo}
+            {sala.tipo === "classe" && chave === "placar" ? "Progresso" : rotulo}
           </button>
         ))}
       </nav>

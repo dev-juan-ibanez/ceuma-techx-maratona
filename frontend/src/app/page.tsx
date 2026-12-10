@@ -9,7 +9,7 @@ import { Alerta, Botao, Campo, Entrada } from "@/components/ui";
 import { api, ApiError, sessao } from "@/lib/api";
 import { FAIXA } from "@/lib/format";
 import { esquecerAluno } from "@/lib/sessaoAluno";
-import type { EntrarSalaOut, Faixa, SalaPublica, SessaoAluno } from "@/lib/types";
+import type { EntrarSalaOut, Faixa, Membro, SalaPublica, SessaoAluno } from "@/lib/types";
 
 // Escolhe-se UMA destas; a preta é marcada à parte, junto com ela.
 const FAIXAS: Faixa[] = ["branca", "amarela", "azul"];
@@ -17,6 +17,92 @@ const soAlfanumerico = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, "").
 
 function dataLonga(iso: string) {
   return new Date(iso).toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "long", hour: "2-digit", minute: "2-digit" });
+}
+
+type MembroForm = Omit<Membro, "periodo"> & { periodo: string };
+const membroVazio = (): MembroForm => ({ nome_completo: "", ra: "", curso: "", periodo: "1" });
+const CLASSE_SELECT =
+  "w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm focus:border-sky-500 focus:ring-2 focus:ring-sky-200 focus:outline-none";
+
+/** Outro integrante da equipe (o 1º é quem preenche o cadastro principal). */
+function CampoMembro({
+  n,
+  valor,
+  cursos,
+  obrigatorio,
+  onChange,
+  onRemover,
+}: {
+  n: number;
+  valor: MembroForm;
+  cursos: string[];
+  obrigatorio: boolean;
+  onChange: (m: MembroForm) => void;
+  onRemover?: () => void;
+}) {
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold tracking-wide text-slate-500 uppercase">Membro {n}</span>
+        {onRemover && (
+          <button type="button" onClick={onRemover} className="cursor-pointer text-xs text-red-700 hover:underline">
+            remover
+          </button>
+        )}
+      </div>
+      <Entrada
+        aria-label={`Nome do membro ${n}`}
+        placeholder="Nome completo"
+        required={obrigatorio}
+        minLength={3}
+        maxLength={150}
+        value={valor.nome_completo}
+        onChange={(e) => onChange({ ...valor, nome_completo: e.target.value })}
+      />
+      <div className="grid grid-cols-[1fr_1fr] gap-2">
+        <Entrada
+          aria-label={`RA do membro ${n}`}
+          placeholder="RA (6 números)"
+          required={obrigatorio}
+          inputMode="numeric"
+          autoComplete="off"
+          pattern="[0-9]{6}"
+          title="O RA tem exatamente 6 números"
+          className="font-mono tracking-widest"
+          value={valor.ra}
+          onChange={(e) => onChange({ ...valor, ra: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+        />
+        <select
+          aria-label={`Período do membro ${n}`}
+          value={valor.periodo}
+          onChange={(e) => onChange({ ...valor, periodo: e.target.value })}
+          className={CLASSE_SELECT}
+        >
+          {Array.from({ length: 10 }, (_, i) => String(i + 1)).map((p) => (
+            <option key={p} value={p}>
+              {p}º período
+            </option>
+          ))}
+        </select>
+      </div>
+      <select
+        aria-label={`Curso do membro ${n}`}
+        required={obrigatorio}
+        value={valor.curso}
+        onChange={(e) => onChange({ ...valor, curso: e.target.value })}
+        className={CLASSE_SELECT}
+      >
+        <option value="" disabled>
+          Curso...
+        </option>
+        {cursos.map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
 }
 
 function CampoCodigo({ rotulo, valor, onChange, autoFocus }: { rotulo: string; valor: string; onChange: (v: string) => void; autoFocus?: boolean }) {
@@ -38,6 +124,12 @@ function CampoCodigo({ rotulo, valor, onChange, autoFocus }: { rotulo: string; v
   );
 }
 
+function faixaMembros(s: SalaPublica) {
+  const min = s.equipe_min ?? 1;
+  const max = s.equipe_max ?? min;
+  return min === max ? `${min} membros` : `${min} a ${max} membros`;
+}
+
 export default function EntrarNaSala() {
   const router = useRouter();
   const [etapa, setEtapa] = useState<"credenciais" | "cadastro">("credenciais");
@@ -45,6 +137,9 @@ export default function EntrarNaSala() {
   const [senha, setSenha] = useState("");
   const [sala, setSala] = useState<SalaPublica | null>(null);
   const [form, setForm] = useState({ nome_completo: "", ra: "", curso: "", periodo: "1", faixa: "" as Faixa | "", faixa_preta: false });
+  // Maratona em equipe: nome da equipe e os demais membros.
+  const [nomeEquipe, setNomeEquipe] = useState("");
+  const [membros, setMembros] = useState<MembroForm[]>([]);
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   // Sessão já existente neste navegador (o aluno saiu da prova sem querer)?
@@ -103,6 +198,12 @@ export default function EntrarNaSala() {
     try {
       const s = await api<SalaPublica>(null, "/salas/verificar", { body: { codigo, senha } });
       setSala(s);
+      if (s.tipo === "equipe") {
+        // já abre com os campos do mínimo de membros (além de quem cadastra)
+        setMembros((atual) =>
+          atual.length ? atual : Array.from({ length: Math.max(0, (s.equipe_min ?? 2) - 1) }, membroVazio),
+        );
+      }
       if (s.aceita_entrada) setEtapa("cadastro");
     } catch (err) {
       setErro(err instanceof ApiError ? err.message : "Erro inesperado");
@@ -138,6 +239,12 @@ export default function EntrarNaSala() {
     if (!/^\d{6}$/.test(form.ra)) return setErro("O RA deve ter exatamente 6 números.");
     if (!form.curso) return setErro("Escolha seu curso.");
     if (!form.faixa) return setErro("Escolha sua faixa: branca, amarela ou azul.");
+    const emEquipe = sala?.tipo === "equipe";
+    if (emEquipe && !pedirReentrada) {
+      if (nomeEquipe.trim().length < 2) return setErro("Digite o nome da equipe.");
+      const ruim = membros.findIndex((m) => !/^\d{6}$/.test(m.ra) || !m.curso || m.nome_completo.trim().length < 3);
+      if (ruim >= 0) return setErro(`Complete o nome, o RA (6 números) e o curso do membro ${ruim + 2}.`);
+    }
     setEnviando(true);
     setErro(null);
     let localizacao = null;
@@ -158,6 +265,9 @@ export default function EntrarNaSala() {
           localizacao,
           ...form,
           periodo: Number(form.periodo),
+          equipe: emEquipe
+            ? { nome: nomeEquipe, membros: membros.map((m) => ({ ...m, periodo: Number(m.periodo) })) }
+            : null,
           codigo_reentrada: pedirReentrada && codigoReentrada.length === 6 ? codigoReentrada : null,
         },
       });
@@ -276,12 +386,30 @@ export default function EntrarNaSala() {
                 . Ao clicar em Entrar, <strong>permita o acesso à sua localização</strong>.
               </div>
             )}
-            <Campo rotulo="Nome completo">
+            {sala.tipo === "equipe" && (
+              <>
+                <Campo rotulo="Nome da equipe">
+                  <Entrada
+                    required={!pedirReentrada}
+                    minLength={2}
+                    maxLength={120}
+                    autoFocus
+                    value={nomeEquipe}
+                    onChange={(e) => setNomeEquipe(e.target.value)}
+                  />
+                </Campo>
+                <p className="rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-900 ring-1 ring-sky-200">
+                  👥 Maratona em equipe ({faixaMembros(sala)}): a equipe usa <strong>este computador</strong>. Preencha
+                  primeiro os seus dados (membro 1) e depois os dos colegas.
+                </p>
+              </>
+            )}
+            <Campo rotulo={sala.tipo === "equipe" ? "Seu nome completo (membro 1)" : "Nome completo"}>
               <Entrada
                 required
                 minLength={3}
                 maxLength={150}
-                autoFocus
+                autoFocus={sala.tipo !== "equipe"}
                 value={form.nome_completo}
                 onChange={(e) => setForm({ ...form, nome_completo: e.target.value })}
               />
@@ -369,6 +497,32 @@ export default function EntrarNaSala() {
                 Também sou faixa preta
               </label>
             </fieldset>
+            {sala.tipo === "equipe" && (
+              <div className="space-y-2">
+                {membros.map((m, i) => (
+                  <CampoMembro
+                    key={i}
+                    n={i + 2}
+                    valor={m}
+                    cursos={sala.cursos}
+                    obrigatorio={!pedirReentrada}
+                    onChange={(novo) => setMembros(membros.map((x, j) => (j === i ? novo : x)))}
+                    onRemover={
+                      i + 2 > (sala.equipe_min ?? 1) ? () => setMembros(membros.filter((_, j) => j !== i)) : undefined
+                    }
+                  />
+                ))}
+                {membros.length + 1 < (sala.equipe_max ?? 3) && (
+                  <button
+                    type="button"
+                    onClick={() => setMembros([...membros, membroVazio()])}
+                    className="w-full cursor-pointer rounded-lg border border-dashed border-slate-300 py-2 text-sm text-slate-600 hover:border-sky-500 hover:text-sky-700"
+                  >
+                    + Adicionar membro
+                  </button>
+                )}
+              </div>
+            )}
             {pedirReentrada && (
               <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
                 <CampoCodigo rotulo="Código de reentrada (peça ao professor)" valor={codigoReentrada} onChange={setCodigoReentrada} />
@@ -377,10 +531,16 @@ export default function EntrarNaSala() {
                 </p>
               </div>
             )}
-            <p className="text-xs text-slate-500">
-              A prova é feita em tela cheia. Se você trocar de aba, minimizar a janela ou sair da tela cheia, a prova será
-              pausada e o professor será avisado.
-            </p>
+            {sala.tipo === "classe" ? (
+              <p className="text-xs text-slate-500">
+                Esta é uma <strong>classe</strong>: resolva as atividades no seu ritmo até o horário de término.
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500">
+                A prova é feita em tela cheia. Se você trocar de aba, minimizar a janela ou sair da tela cheia, a prova será
+                pausada e o professor será avisado.
+              </p>
+            )}
             <Botao type="submit" carregando={enviando} className="w-full py-3 text-base">
               Entrar na prova
             </Botao>

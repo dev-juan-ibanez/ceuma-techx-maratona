@@ -23,6 +23,7 @@ from app.judge.service import _nome_excecao
 from app.models import (
     Aluno,
     Infracao,
+    MembroEquipe,
     OrigemEnvio,
     Questao,
     RascunhoCodigo,
@@ -81,6 +82,7 @@ def _resumo(sala: Sala) -> SalaResumo:
         exigir_liberacao_professor=sala.exigir_liberacao_professor,
         encerrada_pelo_professor=sala.encerrada_em is not None
         and como_utc(sala.encerrada_em) < como_utc(sala.inicio_em) + timedelta(minutes=sala.duracao_minutos),
+        tipo=sala.tipo,
     )
 
 
@@ -255,6 +257,9 @@ def verificar_sala(dados: CredenciaisSalaIn, request: Request, db: DB) -> SalaPu
         exige_localizacao=sala.exige_localizacao,
         geo_raio_m=sala.geo_raio_m if sala.exige_localizacao else None,
         geo_descricao=sala.geo_descricao if sala.exige_localizacao else None,
+        tipo=sala.tipo,
+        equipe_min=sala.equipe_min,
+        equipe_max=sala.equipe_max,
     )
 
 
@@ -274,6 +279,57 @@ def _exigir_local_da_prova(sala: Sala, dados: EntrarSalaIn) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, erro)
 
 
+def _validar_equipe(db: DB, sala: Sala, dados: EntrarSalaIn) -> list[MembroEquipe]:
+    """Maratona em equipe: nome, tamanho, cursos e RAs (sem repetir dentro da equipe).
+    Devolve os membros a criar (o 1º é quem cadastrou). RA já usado em outra equipe é tratado
+    depois, como reentrada."""
+    eq = dados.equipe
+    if eq is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Informe o nome da equipe e os membros")
+    total = 1 + len(eq.membros)
+    minimo, maximo = sala.equipe_min or 1, sala.equipe_max or 10
+    if not minimo <= total <= maximo:
+        faixa = f"{minimo}" if minimo == maximo else f"de {minimo} a {maximo}"
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"A equipe deve ter {faixa} membros (contando você)")
+    membros = [
+        MembroEquipe(
+            sala_id=sala.id,
+            ordem=0,
+            nome_completo=dados.nome_completo,
+            ra=dados.ra.upper(),
+            curso=dados.curso,
+            periodo=dados.periodo,
+        )
+    ]
+    for i, m in enumerate(eq.membros, start=1):
+        if m.curso not in sala.cursos:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Membro {i + 1}: escolha um dos cursos da lista")
+        membros.append(
+            MembroEquipe(
+                sala_id=sala.id,
+                ordem=i,
+                nome_completo=m.nome_completo,
+                ra=m.ra.upper(),
+                curso=m.curso,
+                periodo=m.periodo,
+            )
+        )
+    ras = [m.ra for m in membros]
+    if len(set(ras)) != len(ras):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Há RA repetido entre os membros da equipe")
+    outros = db.scalars(
+        select(MembroEquipe.ra).where(MembroEquipe.sala_id == sala.id, MembroEquipe.ra.in_(ras[1:]))
+    ).all()
+    if outros:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"O RA {outros[0]} já está em outra equipe desta sala. Cada aluno participa de uma equipe só.",
+        )
+    if db.scalar(select(Aluno.id).where(Aluno.sala_id == sala.id, func.lower(Aluno.nome_completo) == eq.nome.lower())):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Já existe uma equipe com esse nome nesta sala. Escolha outro.")
+    return membros
+
+
 @router.post("/salas/entrar", response_model=EntrarSalaOut, status_code=status.HTTP_201_CREATED)
 def entrar_na_sala(dados: EntrarSalaIn, request: Request, db: DB) -> EntrarSalaOut:
     ip = ip_do_cliente(request)
@@ -288,6 +344,11 @@ def entrar_na_sala(dados: EntrarSalaIn, request: Request, db: DB) -> EntrarSalaO
     token, token_hash = gerar_token_aluno()
     ra = dados.ra.upper()
     existente = db.scalar(select(Aluno).where(Aluno.sala_id == sala.id, Aluno.ra == ra))
+    if existente is None and sala.em_equipe:
+        # Na equipe, qualquer membro pode reabrir a prova da equipe (com o código de reentrada).
+        existente = db.scalar(
+            select(Aluno).join(MembroEquipe).where(MembroEquipe.sala_id == sala.id, MembroEquipe.ra == ra)
+        )
     if existente is not None:
         # RA já cadastrado: ninguém "assume" a prova de um colega só sabendo o RA dele.
         # Única exceção: código de reentrada de uso único, gerado pelo professor (15 min).
@@ -300,9 +361,10 @@ def entrar_na_sala(dados: EntrarSalaIn, request: Request, db: DB) -> EntrarSalaO
         db.commit()
         return _entrou(existente, token, sala)
 
+    membros = _validar_equipe(db, sala, dados) if sala.em_equipe else []
     aluno = Aluno(
         sala_id=sala.id,
-        nome_completo=dados.nome_completo,
+        nome_completo=dados.equipe.nome if membros and dados.equipe else dados.nome_completo,
         ra=ra,
         curso=dados.curso,
         periodo=dados.periodo,
@@ -311,6 +373,7 @@ def entrar_na_sala(dados: EntrarSalaIn, request: Request, db: DB) -> EntrarSalaO
         token_hash=token_hash,
         ultimo_acesso_em=agora_utc(),
         chave_offline=secrets.token_hex(32),
+        membros=membros,
     )
     db.add(aluno)
     try:
@@ -612,6 +675,9 @@ def motivo_bloqueio_automatico(db: DB, aluno: Aluno, limite: int) -> str:
 def registrar_infracao(dados: InfracaoIn, aluno: AlunoAtual, db: DB) -> EstadoAntiCheatOut:
     # Fora da prova (tempo esgotado, entregue) sair da tela cheia é o esperado: não é infração.
     if aluno.finalizado_em is not None or aluno.sala.situacao() is not SituacaoSala.EM_ANDAMENTO:
+        return _estado(db, aluno)
+    # Classe (aula) não tem anti-cheat: nada é registrado nem pausa.
+    if aluno.sala.classe:
         return _estado(db, aluno)
     db.add(Infracao(aluno_id=aluno.id, tipo=dados.tipo, detalhes=dados.detalhes))
     aluno.pausado = True

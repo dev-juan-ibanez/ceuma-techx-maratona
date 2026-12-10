@@ -53,7 +53,7 @@ export default function TelaFinal({ prova, onSair }: { prova: Prova; onSair: () 
           {subtitulo}{" "}
           {prova.nome_aluno && !prova.encerrado_pela_equipe && (
             <>
-              {resolvidas > 0 ? "Bom trabalho" : "Obrigado por participar"}, {prova.nome_aluno.split(" ")[0]}!
+              {resolvidas > 0 ? "Bom trabalho" : "Obrigado por participar"}, {prova.sala.tipo === "equipe" ? prova.nome_aluno : prova.nome_aluno.split(" ")[0]}!
             </>
           )}
         </p>
