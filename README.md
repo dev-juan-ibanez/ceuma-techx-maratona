@@ -10,7 +10,7 @@ Plataforma de maratona de programação em Python. A prova tem interface no esti
 | Juiz | Serviço separado que usa `docker-py` para criar containers `python:3.11-alpine` endurecidos |
 | Entrada | nginx (proxy reverso, a única porta pública) |
 
-**Versão atual: 1.1.0** (veja o [CHANGELOG](CHANGELOG.md)). Ela aparece no menu do usuário, na tela de login da equipe e em `GET /api/health`. Ao lançar uma versão, atualize `frontend/package.json` e `backend/app/core/versao.py` juntos (um teste confere que são iguais).
+**Versão atual: 1.2.0** (veja o [CHANGELOG](CHANGELOG.md)). Ela aparece no menu do usuário, na tela de login da equipe e em `GET /api/health`. Ao lançar uma versão, atualize `frontend/package.json` e `backend/app/core/versao.py` juntos (um teste confere que são iguais).
 
 ---
 
@@ -155,6 +155,16 @@ Regras garantidas no banco:
   - bloqueio automático após N infrações;
   - **"só o professor despausa"**: o servidor recusa a retomada feita pelo aluno, porque não tem como confirmar que o navegador voltou à tela cheia.
 - Limitação: nada que roda no navegador é garantido. O anti-cheat dissuade e deixa um registro auditável; não é uma prova técnica de fraude.
+
+**Tipos de sala** (escolhidos ao criar; não mudam depois que alguém entra)
+
+| Tipo | Quem participa | Regras |
+|---|---|---|
+| **Maratona individual** | 1 aluno por computador | Placar ICPC, penalidade por erro, anti-cheat |
+| **Maratona em equipe** | 1 computador por equipe | Quem cadastra informa o nome da equipe e os membros (nome, RA, curso e período de cada um), dentro do mínimo e do máximo definidos na sala (padrão 2 a 3). O RA é único na sala. Envios, infrações e nota são da equipe; qualquer membro pode reabrir a prova com o código de reentrada |
+| **Classe** | 1 aluno | Atividades com começo e fim, **sem penalidade, sem classificação e sem anti-cheat** (não exige tela cheia, e trocar de aba não pausa). No painel, a aba Placar vira **Progresso** e a aba Infrações some |
+
+Nas exportações (CSV de notas e planilha personalizada) da maratona em equipe sai **uma linha por membro**, com a nota da equipe e a coluna *Equipe*, para lançar a nota de cada RA. Em todos os tipos, o aluno vê no fim as questões que acertou, e a nota que vale é a do professor.
 
 **Professor**
 - **Nível e temas** em cada questão: fácil, médio ou difícil, e até 10 temas (ex.: "laços", "condicionais"), digitados como etiquetas, com sugestões dos temas já usados. As de demonstração já vêm classificadas.

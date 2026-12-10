@@ -2,6 +2,20 @@
 
 As versões seguem o [versionamento semântico](https://semver.org/lang/pt-BR/). A versão fica em `frontend/package.json` e em `backend/app/core/versao.py`.
 
+## 1.2.0 (10/12/2026)
+
+### Novidades
+- **Tipo da sala**, escolhido ao criar e travado depois que alguém entra:
+  - **Maratona individual** (como antes);
+  - **Maratona em equipe**: um computador por equipe. Quem cadastra informa o nome da equipe e os membros (nome, RA, curso e período de cada um). O professor define o mínimo e o máximo de membros (padrão 2 a 3). O RA é único na sala, e qualquer membro pode reabrir a prova da equipe com o código de reentrada;
+  - **Classe**: atividades com começo e fim, individual, sem penalidade, sem classificação e sem anti-cheat (não exige tela cheia, e trocar de aba não pausa nem conta infração). O aluno vê as questões que acertou, e a nota é do professor.
+- Exportações da maratona em equipe: **uma linha por membro**, com a nota da equipe e a coluna "Equipe". Assim dá para lançar a nota de cada RA.
+- Selos "Em equipe" e "Classe" na lista de salas e no painel.
+
+### Mudanças
+- Na classe, a aba "Placar" vira **"Progresso"** (sem posição e sem penalidade), e a aba "Infrações" some.
+- Migração `d7a3f9c2e5b1`: colunas `tipo`, `equipe_min` e `equipe_max` em `salas` e a tabela `membros_equipe`. Ela roda sozinha ao subir a API.
+
 ## 1.1.0 (10/12/2026)
 
 ### Novidades
