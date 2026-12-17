@@ -149,10 +149,15 @@ def _validar_cursos(v: list[str] | None) -> list[str] | None:
 
 
 TipoSala = Literal["individual", "equipe", "classe"]
+MAX_DURACAO_MARATONA = 24 * 60  # maratona: até 24 h
+MAX_DURACAO_CLASSE = 180 * 24 * 60  # classe fica aberta por semanas ou meses: até 180 dias
+MSG_DURACAO = "A maratona dura no máximo 24 horas. Para deixar aberta por dias ou semanas, use o tipo Classe."
 
 
 def _validar_tipo(dados):
     """Equipe: tamanho mínimo e máximo coerentes (padrão 2 a 3). Outros tipos: sem tamanho."""
+    if dados.tipo not in (None, "classe") and (dados.duracao_minutos or 0) > MAX_DURACAO_MARATONA:
+        raise ValueError(MSG_DURACAO)
     if dados.tipo == "equipe":
         dados.equipe_min = dados.equipe_min or 2
         dados.equipe_max = dados.equipe_max or max(3, dados.equipe_min)
@@ -175,7 +180,7 @@ def _validar_geo(dados):
 class SalaIn(BaseModel):
     nome: str = Field(min_length=1, max_length=120)
     inicio_em: datetime
-    duracao_minutos: int = Field(ge=1, le=24 * 60)
+    duracao_minutos: int = Field(ge=1, le=MAX_DURACAO_CLASSE)
     ativa: bool = False
     max_tentativas: int = Field(default=3, ge=1, le=10)
     max_infracoes: int | None = Field(default=None, ge=1, le=100)
@@ -210,7 +215,7 @@ class SalaIn(BaseModel):
 class SalaPatch(BaseModel):
     nome: str | None = Field(default=None, min_length=1, max_length=120)
     inicio_em: datetime | None = None
-    duracao_minutos: int | None = Field(default=None, ge=1, le=24 * 60)
+    duracao_minutos: int | None = Field(default=None, ge=1, le=MAX_DURACAO_CLASSE)
     ativa: bool | None = None
     max_tentativas: int | None = Field(default=None, ge=1, le=10)
     max_infracoes: int | None = Field(default=None, ge=1, le=100)

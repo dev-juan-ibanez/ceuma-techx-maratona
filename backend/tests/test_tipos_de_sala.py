@@ -136,3 +136,32 @@ def test_classe_sem_anti_cheat_e_sem_penalidade(client):
         client.get(f"/api/professor/salas/{sala['id']}/exportar.csv", params={"colunas": "posicao,nome"}, headers=h)
     )
     assert linhas[1] == ["", "Ana"]  # classe não tem classificação
+
+
+def test_classe_pode_durar_semanas_e_maratona_ate_24h(client):
+    h = _h(client)
+    um_mes = 30 * 24 * 60
+    sala, _ = preparar_sala(client, h, tipo="classe", duracao_minutos=um_mes)
+    assert sala["duracao_minutos"] == um_mes
+    r = entrar(client, sala).json()
+    assert r["sala"]["situacao"] == "em_andamento"
+    # maratona (individual ou em equipe) continua limitada a 24 h
+    corpo = {"nome": "M", "inicio_em": sala["inicio_em"], "duracao_minutos": 25 * 60}
+    r = client.post("/api/professor/salas", headers=h, json=corpo)
+    assert r.status_code == 422 and "Classe" in r.text
+    r = client.post("/api/professor/salas", headers=h, json={**corpo, "tipo": "equipe"})
+    assert r.status_code == 422
+    assert (
+        client.post(
+            "/api/professor/salas", headers=h, json={**corpo, "duracao_minutos": 181 * 24 * 60, "tipo": "classe"}
+        ).status_code
+        == 422
+    )
+    m = client.post("/api/professor/salas", headers=h, json={**corpo, "duracao_minutos": 60}).json()
+    r = client.patch(f"/api/professor/salas/{m['id']}", headers=h, json={"duracao_minutos": 7 * 24 * 60})
+    assert r.status_code == 422
+    s = client.patch(
+        f"/api/professor/salas/{m['id']}", headers=h, json={"duracao_minutos": 7 * 24 * 60, "tipo": "classe"}
+    )
+    assert s.status_code == 200 and s.json()["duracao_minutos"] == 7 * 24 * 60
+    assert client.get(f"/api/professor/salas/{sala['id']}/relatorio.pdf", headers=h).status_code == 200

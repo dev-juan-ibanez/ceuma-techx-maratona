@@ -12,7 +12,7 @@ import FormSala from "@/components/professor/FormSala";
 import { Alerta, Botao, Carregando, SeloSituacao, SeloTipo } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { useEquipe } from "@/lib/equipe";
-import { dataHora, plural } from "@/lib/format";
+import { dataHora, duracaoLegivel, plural } from "@/lib/format";
 import type { Sala } from "@/lib/types";
 import { useDados } from "@/lib/useDados";
 
@@ -44,7 +44,7 @@ function convite(s: Sala): string {
     `Acesse: ${endereco}`,
     `Código: ${s.codigo}`,
     `Senha: ${s.senha}`,
-    `Início: ${dataHora(s.inicio_em)} (duração: ${s.duracao_minutos} min)`,
+    `Início: ${dataHora(s.inicio_em)} (duração: ${duracaoLegivel(s.duracao_minutos)})`,
   ].join("\n");
 }
 
@@ -116,7 +116,7 @@ export default function SalaPainel() {
         : caminho === "iniciar" && sala?.situacao === "encerrada"
           ? {
               titulo: "Reabrir a prova?",
-              mensagem: `Ela volta a valer por ${sala.duracao_minutos} min a partir de agora, e quem não entregou poderá continuar.`,
+              mensagem: `Ela volta a valer por ${duracaoLegivel(sala.duracao_minutos)} a partir de agora, e quem não entregou poderá continuar.`,
               confirmar: "Reabrir",
             }
           : caminho === "iniciar" && sala?.situacao === "aguardando"
@@ -148,7 +148,7 @@ export default function SalaPainel() {
             <SeloTipo tipo={sala.tipo} />
           </div>
           <p className="mt-1 text-sm text-slate-500">
-            Início {dataHora(sala.inicio_em)} · {sala.duracao_minutos} min · {sala.max_tentativas} envios/questão ·{" "}
+            Início {dataHora(sala.inicio_em)} · {duracaoLegivel(sala.duracao_minutos)} · {sala.max_tentativas} envios/questão ·{" "}
             {plural(sala.questoes.length, "questão", "questões")} · {plural(sala.total_alunos, "aluno", "alunos")}
           </p>
           {sala.rascunho && (

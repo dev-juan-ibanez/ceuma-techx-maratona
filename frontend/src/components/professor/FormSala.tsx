@@ -7,8 +7,17 @@ import CampoLocal, { localDaSala, localParaApi } from "@/components/professor/Ca
 import SeletorResponsavel, { responsavelPadrao } from "@/components/professor/SeletorResponsavel";
 import { api, ApiError } from "@/lib/api";
 import { useEquipe } from "@/lib/equipe";
-import { deInputLocal, paraInputLocal } from "@/lib/format";
+import { deInputLocal, duracaoLegivel, paraInputLocal } from "@/lib/format";
 import { TIPOS_SALA, type Sala, type TipoSala } from "@/lib/types";
+
+const MAX_MARATONA_MIN = 24 * 60; // maratona: até 24 h
+const MAX_CLASSE_MIN = 180 * 24 * 60; // classe: até 180 dias
+const ATALHOS_CLASSE = [
+  ["1 dia", 1],
+  ["1 semana", 7],
+  ["2 semanas", 14],
+  ["1 mês", 30],
+] as const;
 
 const CURSOS_PADRAO = ["Análise e Desenvolvimento de Sistemas (ADS)", "Engenharia de Software", "Engenharia da Computação"];
 
@@ -22,6 +31,19 @@ interface Props {
   antesDosBotoes?: ReactNode;
   onSalvo: (s: Sala) => void;
   onCancelar?: () => void;
+}
+
+/** Classe: o professor escolhe o TÉRMINO; a API continua recebendo a duração em minutos. */
+function fimDaClasse(inicioLocal: string, duracao: string): string {
+  const ini = Date.parse(inicioLocal);
+  const min = Number(duracao);
+  if (Number.isNaN(ini) || !(min > 0)) return "";
+  return paraInputLocal(new Date(ini + min * 60_000).toISOString());
+}
+
+function duracaoAte(inicioLocal: string, fimLocal: string): string {
+  const min = Math.round((Date.parse(fimLocal) - Date.parse(inicioLocal)) / 60_000);
+  return Number.isNaN(min) ? "" : String(min);
 }
 
 export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onSalvo, onCancelar }: Props) {
@@ -70,6 +92,15 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
     const geo = localParaApi(local);
     if (typeof geo === "string") {
       setErro(geo);
+      return;
+    }
+    const duracao = Number(f.duracao_minutos);
+    if (!classe && duracao > MAX_MARATONA_MIN) {
+      setErro("A maratona dura no máximo 24 horas (1440 min). Para deixar aberta por dias ou semanas, escolha o tipo Classe.");
+      return;
+    }
+    if (classe && (!(duracao > 0) || duracao > MAX_CLASSE_MIN)) {
+      setErro("O término da classe deve ser depois do início e em até 180 dias.");
       return;
     }
     if (f.tipo === "equipe" && Number(f.equipe_min) > Number(f.equipe_max)) {
@@ -122,7 +153,19 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
                 role="radio"
                 aria-checked={ativo}
                 disabled={tipoTravado && !ativo}
-                onClick={() => setF({ ...f, tipo: t.valor })}
+                onClick={() =>
+                  setF({
+                    ...f,
+                    tipo: t.valor,
+                    // classe nova começa com 1 semana; voltar para maratona com mais de 24 h volta para 120 min
+                    duracao_minutos:
+                      t.valor === "classe" && !sala && Number(f.duracao_minutos) <= MAX_MARATONA_MIN
+                        ? String(7 * 1440)
+                        : t.valor !== "classe" && Number(f.duracao_minutos) > MAX_MARATONA_MIN
+                          ? "120"
+                          : f.duracao_minutos,
+                  })
+                }
                 className={`cursor-pointer rounded-lg border p-3 text-left text-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${
                   ativo ? "border-sky-600 bg-sky-50 ring-2 ring-sky-600/30" : "border-slate-200 hover:border-slate-300"
                 }`}
@@ -168,16 +211,51 @@ export default function FormSala({ sala, modelo, questaoIds, antesDosBotoes, onS
         <Campo rotulo="Data e hora de início" dica="Os alunos podem entrar 30 min antes.">
           <Entrada type="datetime-local" required value={f.inicio_em} onChange={(e) => setF({ ...f, inicio_em: e.target.value })} />
         </Campo>
-        <Campo rotulo="Duração (min)">
-          <Entrada
-            type="number"
-            min={1}
-            max={1440}
-            required
-            value={f.duracao_minutos}
-            onChange={(e) => setF({ ...f, duracao_minutos: e.target.value })}
-          />
-        </Campo>
+        {classe ? (
+          <Campo
+            rotulo="Data e hora de término"
+            dica={
+              Number(f.duracao_minutos) > 0
+                ? `Fica aberta por ${duracaoLegivel(Number(f.duracao_minutos))}.`
+                : "O término deve ser depois do início."
+            }
+          >
+            <Entrada
+              type="datetime-local"
+              required
+              aria-label="Data e hora de término"
+              value={fimDaClasse(f.inicio_em, f.duracao_minutos)}
+              onChange={(e) => setF({ ...f, duracao_minutos: duracaoAte(f.inicio_em, e.target.value) })}
+            />
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {ATALHOS_CLASSE.map(([rotulo, dias]) => (
+                <button
+                  key={rotulo}
+                  type="button"
+                  onClick={() => setF({ ...f, duracao_minutos: String(dias * 1440) })}
+                  className={`cursor-pointer rounded-full px-2 py-0.5 text-xs ring-1 ${
+                    Number(f.duracao_minutos) === dias * 1440
+                      ? "bg-sky-600 text-white ring-sky-600"
+                      : "bg-white text-slate-600 ring-slate-300 hover:bg-slate-50"
+                  }`}
+                >
+                  {rotulo}
+                </button>
+              ))}
+            </div>
+          </Campo>
+        ) : (
+          <Campo rotulo="Duração (min)" dica="Até 24 h (1440 min).">
+            <Entrada
+              type="number"
+              min={1}
+              max={MAX_MARATONA_MIN}
+              required
+              value={f.duracao_minutos}
+              onChange={(e) => setF({ ...f, duracao_minutos: e.target.value })}
+            />
+          </Campo>
+        )}
         <Campo rotulo="Envios por questão">
           <Entrada
             type="number"

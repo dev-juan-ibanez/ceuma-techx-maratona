@@ -30,6 +30,16 @@ STATUS_PT = {
 }
 
 
+def duracao_legivel(minutos: int) -> str:
+    """120 -> "120 min"; 10080 -> "7 dias"; 1500 -> "1 dia e 1 h"."""
+    if minutos < 24 * 60:
+        return f"{minutos} min"
+    dias, resto = divmod(minutos, 24 * 60)
+    texto = f"{dias} dia" + ("s" if dias > 1 else "")
+    horas = resto // 60
+    return texto + (f" e {horas} h" if horas else "")
+
+
 def hms(segundos: int | None) -> str:
     if segundos is None:
         return ""
@@ -418,7 +428,7 @@ def gerar_pdf(db: Session, sala: Sala) -> bytes:
         0,
         6,
         _latin1(
-            f"Código {sala.codigo}  |  Início {inicio}  |  Duração {sala.duracao_minutos} min  |  "
+            f"Código {sala.codigo}  |  Início {inicio}  |  Duração {duracao_legivel(sala.duracao_minutos)}  |  "
             f"{len(alunos)} participantes  |  {len(subs)} envios"
         ),
         new_x=XPos.LMARGIN,

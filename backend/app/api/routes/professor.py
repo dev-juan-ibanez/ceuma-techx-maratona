@@ -45,6 +45,8 @@ from app.reports import (
 )
 from app.schemas.aluno import RelatorioSincronizacaoOut
 from app.schemas.professor import (
+    MAX_DURACAO_MARATONA,
+    MSG_DURACAO,
     AlunoPainelOut,
     BloquearAlunoIn,
     CasoTestadoOut,
@@ -425,6 +427,9 @@ def atualizar_sala(sala_id: int, dados: SalaPatch, prof: ProfessorAtual, db: DB)
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_ENTITY, "O mínimo de membros da equipe não pode passar do máximo"
             )
+    if not s.classe and s.duracao_minutos > MAX_DURACAO_MARATONA:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, MSG_DURACAO)
     _regras_do_tipo(s)
     db.commit()
     if mudancas:

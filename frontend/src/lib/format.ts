@@ -57,6 +57,21 @@ export function dataHora(iso: string | null | undefined): string {
 }
 
 /** Converte ISO para o valor de <input type="datetime-local"> no fuso local. */
+/** Duração em minutos, legível: 120 -> "120 min"; 10080 -> "7 dias"; 1500 -> "1 dia e 1 h". */
+export function duracaoLegivel(minutos: number): string {
+  if (minutos < 24 * 60) return `${minutos} min`;
+  const dias = Math.floor(minutos / 1440);
+  const horas = Math.floor((minutos % 1440) / 60);
+  return `${dias} ${dias === 1 ? "dia" : "dias"}${horas ? ` e ${horas} h` : ""}`;
+}
+
+/** Tempo restante: até 24 h "HH:MM:SS"; acima disso "3 dias 04:12:09". */
+export function tempoRestante(segundos: number): string {
+  if (segundos < 86_400) return hms(segundos);
+  const dias = Math.floor(segundos / 86_400);
+  return `${dias} ${dias === 1 ? "dia" : "dias"} ${hms(segundos % 86_400)}`;
+}
+
 export function paraInputLocal(iso: string): string {
   const d = new Date(iso);
   const pad = (n: number) => String(n).padStart(2, "0");

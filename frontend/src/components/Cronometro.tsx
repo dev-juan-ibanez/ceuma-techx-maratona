@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { hms } from "@/lib/format";
+import { tempoRestante } from "@/lib/format";
 
 interface Props {
   alvo: string; // ISO
@@ -37,7 +37,7 @@ export default function Cronometro({ alvo, offsetMs, onFim, className }: Props) 
   const critico = restante <= 300;
   return (
     <span className={`font-mono tabular-nums ${critico ? "text-red-400" : ""} ${className ?? ""}`} role="timer">
-      {hms(restante)}
+      {tempoRestante(restante)}
     </span>
   );
 }

@@ -15,7 +15,7 @@ import {
   SeloTipo,
 } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import { dataHora, plural, SITUACAO } from "@/lib/format";
+import { dataHora, duracaoLegivel, plural, SITUACAO } from "@/lib/format";
 import { useEquipe } from "@/lib/equipe";
 import type { Sala, SituacaoSala } from "@/lib/types";
 import { useDados } from "@/lib/useDados";
@@ -457,7 +457,7 @@ export default function Salas() {
                       </div>
                       <div className="mt-3 text-sm text-slate-500">
                         {s.situacao === "aguardando" ? "Agendada para " : ""}
-                        {dataHora(s.inicio_em)} · {s.duracao_minutos} min
+                        {dataHora(s.inicio_em)} · {duracaoLegivel(s.duracao_minutos)}
                         <br />
                         {plural(
                           s.questoes.length,
