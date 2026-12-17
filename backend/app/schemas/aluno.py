@@ -94,6 +94,8 @@ class EntrarSalaIn(BaseModel):
     faixa_preta: bool = False  # adicional, marcada junto com uma das três
     # Maratona em equipe: nome da equipe e os demais membros (quem cadastra é o 1º membro).
     equipe: EquipeIn | None = None
+    # O navegador diz se é celular/tablet (tela de toque sem mouse). A maratona só aceita computador.
+    dispositivo_movel: bool = False
     localizacao: LocalizacaoIn | None = None  # obrigatória quando a sala exige o local da prova
     # Só para quem já está cadastrado e trocou de computador: código de uso único dado pelo professor.
     codigo_reentrada: str | None = Field(default=None, min_length=6, max_length=6)

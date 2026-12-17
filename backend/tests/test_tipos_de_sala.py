@@ -165,3 +165,35 @@ def test_classe_pode_durar_semanas_e_maratona_ate_24h(client):
     )
     assert s.status_code == 200 and s.json()["duracao_minutos"] == 7 * 24 * 60
     assert client.get(f"/api/professor/salas/{sala['id']}/relatorio.pdf", headers=h).status_code == 200
+
+
+IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
+ANDROID = "Mozilla/5.0 (Linux; Android 15; SM-S921B) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+
+
+def test_maratona_so_em_computador_classe_aceita_celular(client):
+    h = _h(client)
+    individual, _ = preparar_sala(client, h)
+    equipe, _ = preparar_sala(client, h, tipo="equipe")
+    classe, _ = preparar_sala(client, h, tipo="classe")
+    corpo = lambda s, ra: {  # noqa: E731
+        "codigo": s["codigo"],
+        "senha": s["senha"],
+        "nome_completo": "Ana",
+        "ra": ra,
+        "curso": CURSO,
+        "periodo": 2,
+        "faixa": "branca",
+    }
+    for ua in (IPHONE, ANDROID):
+        r = client.post("/api/salas/entrar", json=corpo(individual, "000001"), headers={"User-Agent": ua})
+        assert r.status_code == 403 and "computador ou notebook" in r.json()["detail"]
+    eq = {**corpo(equipe, "000002"), "equipe": {"nome": "Time", "membros": [_membro("Bruno Reis", "000003")]}}
+    assert client.post("/api/salas/entrar", json=eq, headers={"User-Agent": ANDROID}).status_code == 403
+    # "modo computador" do celular: User-Agent de desktop, mas o navegador avisa que é tela de toque
+    r = client.post("/api/salas/entrar", json={**corpo(individual, "000004"), "dispositivo_movel": True})
+    assert r.status_code == 403
+    # computador entra; a classe aceita celular
+    assert client.post("/api/salas/entrar", json=corpo(individual, "000005")).status_code == 201
+    r = client.post("/api/salas/entrar", json=corpo(classe, "000006"), headers={"User-Agent": IPHONE})
+    assert r.status_code == 201

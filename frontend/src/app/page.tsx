@@ -7,6 +7,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { useConfirmar } from "@/components/Modal";
 import { Alerta, Botao, Campo, Entrada } from "@/components/ui";
 import { api, ApiError, sessao } from "@/lib/api";
+import { ehCelularOuTablet } from "@/lib/dispositivo";
 import { FAIXA } from "@/lib/format";
 import { esquecerAluno } from "@/lib/sessaoAluno";
 import type { EntrarSalaOut, Faixa, Membro, SalaPublica, SessaoAluno } from "@/lib/types";
@@ -118,7 +119,7 @@ function CampoCodigo({ rotulo, valor, onChange, autoFocus }: { rotulo: string; v
         value={valor}
         onChange={(e) => onChange(soAlfanumerico(e.target.value))}
         placeholder="••••••"
-        className="w-full rounded-lg border-2 border-slate-300 py-3 text-center font-mono text-3xl font-bold tracking-[0.35em] uppercase placeholder:text-slate-300 focus:border-sky-600 focus:outline-none"
+        className="w-full rounded-lg border-2 border-slate-300 py-3 text-center font-mono text-2xl font-bold tracking-[0.15em] uppercase sm:text-3xl sm:tracking-[0.35em] placeholder:text-slate-300 focus:border-sky-600 focus:outline-none"
       />
     </label>
   );
@@ -198,6 +199,8 @@ export default function EntrarNaSala() {
     try {
       const s = await api<SalaPublica>(null, "/salas/verificar", { body: { codigo, senha } });
       setSala(s);
+      // Maratona (individual ou em equipe) só em computador/notebook; a classe aceita celular.
+      if (s.tipo !== "classe" && ehCelularOuTablet()) return;
       if (s.tipo === "equipe") {
         // já abre com os campos do mínimo de membros (além de quem cadastra)
         setMembros((atual) =>
@@ -268,6 +271,7 @@ export default function EntrarNaSala() {
           equipe: emEquipe
             ? { nome: nomeEquipe, membros: membros.map((m) => ({ ...m, periodo: Number(m.periodo) })) }
             : null,
+          dispositivo_movel: ehCelularOuTablet(),
           codigo_reentrada: pedirReentrada && codigoReentrada.length === 6 ? codigoReentrada : null,
         },
       });
@@ -346,7 +350,16 @@ export default function EntrarNaSala() {
               <CampoCodigo rotulo="Código da sala" valor={codigo} onChange={setCodigo} autoFocus />
               <CampoCodigo rotulo="Senha" valor={senha} onChange={setSenha} />
             </div>
-            {sala && !sala.aceita_entrada && (
+            {sala && sala.tipo !== "classe" && ehCelularOuTablet() && (
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+                <p className="font-bold">📵 {sala.nome}: só em computador ou notebook</p>
+                <p className="mt-1">
+                  A maratona não pode ser feita no celular nem no tablet. Use um computador do laboratório ou o seu
+                  notebook, com o mesmo código e a mesma senha.
+                </p>
+              </div>
+            )}
+            {sala && !sala.aceita_entrada && !(sala.tipo !== "classe" && ehCelularOuTablet()) && (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
                 <p className="font-bold">{sala.nome}</p>
                 <p className="mt-1">

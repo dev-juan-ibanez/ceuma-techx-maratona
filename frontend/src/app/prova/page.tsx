@@ -17,6 +17,7 @@ import EditorCodigo from "@/components/EditorCodigo";
 import { useConfirmar } from "@/components/Modal";
 import { Botao, Carregando } from "@/components/ui";
 import { api, ApiError, sessao } from "@/lib/api";
+import { ehCelularOuTablet } from "@/lib/dispositivo";
 import {
   baixarArquivoPendrive,
   esquecerOffline,
@@ -1101,6 +1102,17 @@ export default function PaginaProva() {
           onFim={carregar}
           className="text-5xl font-bold text-white"
         />
+      </TelaCentral>
+    );
+  }
+  // Maratona só em computador/notebook (a entrada já barra; isto cobre quem abriu a sessão no celular).
+  if (prova.sala.tipo !== "classe" && ehCelularOuTablet() && prova.sala.situacao === "em_andamento") {
+    return (
+      <TelaCentral titulo="📵 Só em computador ou notebook">
+        <p className="mx-auto max-w-md text-sm text-slate-300">
+          A maratona não pode ser feita no celular nem no tablet. Abra a prova num computador do laboratório ou no seu
+          notebook e peça ao professor um código de reentrada.
+        </p>
       </TelaCentral>
     );
   }

@@ -1,6 +1,7 @@
 """Rotas do aluno: entrar na sala, ver a prova, Executar, Enviar e anti-cheat."""
 
 import logging
+import re
 import secrets
 import threading
 import time
@@ -327,6 +328,23 @@ def _validar_equipe(db: DB, sala: Sala, dados: EntrarSalaIn) -> list[MembroEquip
     return membros
 
 
+_UA_MOVEL = re.compile(r"Mobi|Android|iPhone|iPad|iPod|Windows Phone|webOS|BlackBerry|Opera Mini", re.I)
+MSG_SO_COMPUTADOR = (
+    "A maratona só pode ser feita em computador ou notebook. Celular e tablet não são aceitos. "
+    "Use um computador do laboratório ou o seu notebook."
+)
+
+
+def _exigir_computador(sala: Sala, dados: EntrarSalaIn, request: Request) -> None:
+    """Maratona (individual ou em equipe): só computador/notebook. A classe aceita qualquer aparelho.
+    Confere o que o navegador informou E o User-Agent (o "modo computador" do celular troca o
+    User-Agent, mas a página ainda percebe a tela de toque sem mouse)."""
+    if sala.classe:
+        return
+    if dados.dispositivo_movel or _UA_MOVEL.search(request.headers.get("user-agent", "")):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, MSG_SO_COMPUTADOR)
+
+
 @router.post("/salas/entrar", response_model=EntrarSalaOut, status_code=status.HTTP_201_CREATED)
 def entrar_na_sala(dados: EntrarSalaIn, request: Request, db: DB) -> EntrarSalaOut:
     ip = ip_do_cliente(request)
@@ -336,6 +354,7 @@ def entrar_na_sala(dados: EntrarSalaIn, request: Request, db: DB) -> EntrarSalaO
     _exigir_questoes_se_em_andamento(db, sala)
     if dados.curso not in sala.cursos:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Escolha um dos cursos da lista")
+    _exigir_computador(sala, dados, request)
     _exigir_local_da_prova(sala, dados)
 
     token, token_hash = gerar_token_aluno()
