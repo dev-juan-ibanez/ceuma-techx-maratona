@@ -2,6 +2,11 @@
 
 As versões seguem o [versionamento semântico](https://semver.org/lang/pt-BR/). A versão fica em `frontend/package.json` e em `backend/app/core/versao.py`.
 
+## 1.5.0 (17/12/2026)
+
+### Mudanças
+- **Maratona só em computador ou notebook.** A maratona, individual ou em equipe, não aceita celular nem tablet: depois do código e da senha, o aluno vê "só em computador ou notebook" e não chega ao cadastro. O servidor também recusa a entrada e a reentrada. Ele confere o User-Agent e o aviso da página, que percebe o "modo computador" do celular: uma tela só de toque, sem mouse nem touchpad. Notebook com tela de toque passa. A **Classe** continua aceitando celular.
+
 ## 1.4.0 (17/12/2026)
 
 ### Novidades

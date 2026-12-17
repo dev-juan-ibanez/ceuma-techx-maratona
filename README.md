@@ -10,7 +10,7 @@ Plataforma de maratona de programação em Python. A prova tem interface no esti
 | Juiz | Serviço separado que usa `docker-py` para criar containers `python:3.11-alpine` endurecidos |
 | Entrada | nginx (proxy reverso, a única porta pública) |
 
-**Versão atual: 1.4.0** (veja o [CHANGELOG](CHANGELOG.md)). Ela aparece no menu do usuário, na tela de login da equipe e em `GET /api/health`. Ao lançar uma versão, atualize `frontend/package.json` e `backend/app/core/versao.py` juntos (um teste confere que são iguais).
+**Versão atual: 1.5.0** (veja o [CHANGELOG](CHANGELOG.md)). Ela aparece no menu do usuário, na tela de login da equipe e em `GET /api/health`. Ao lançar uma versão, atualize `frontend/package.json` e `backend/app/core/versao.py` juntos (um teste confere que são iguais).
 
 ---
 
@@ -413,7 +413,7 @@ O que o sistema **não** faz (ou faz com ressalvas) hoje. Tudo aqui foi medido o
 - **Reordenar as questões** durante a prova muda a numeração vista pelos alunos. O progresso de cada um é mantido.
 - **Rascunho do código no servidor:** o salvamento automático roda a cada 30 s. Se o navegador travar e o aluno trocar de computador, os últimos segundos podem se perder (a cópia local no computador antigo continua lá).
 - **Código de reentrada** vale por 15 minutos e uma única vez.
-- **Celular:** a prova funciona em telas pequenas, mas foi pensada para computador.
+- **Celular e tablet:** a maratona (individual ou em equipe) **só abre em computador ou notebook**. A entrada é recusada na página e no servidor, que confere o User-Agent e se a tela é só de toque (pega o "modo computador" do celular). A detecção é do navegador: quem souber falsificar o User-Agent e a tela de toque ainda passa. A **Classe** aceita celular.
 - **PDF:** usa fontes Latin-1. Acentos funcionam, mas emojis e caracteres de outros alfabetos viram `?`. O CSV mantém tudo.
 
 ### Testes
