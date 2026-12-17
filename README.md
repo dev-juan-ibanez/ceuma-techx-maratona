@@ -10,7 +10,7 @@ Plataforma de maratona de programação em Python. A prova tem interface no esti
 | Juiz | Serviço separado que usa `docker-py` para criar containers `python:3.11-alpine` endurecidos |
 | Entrada | nginx (proxy reverso, a única porta pública) |
 
-**Versão atual: 1.2.0** (veja o [CHANGELOG](CHANGELOG.md)). Ela aparece no menu do usuário, na tela de login da equipe e em `GET /api/health`. Ao lançar uma versão, atualize `frontend/package.json` e `backend/app/core/versao.py` juntos (um teste confere que são iguais).
+**Versão atual: 1.3.0** (veja o [CHANGELOG](CHANGELOG.md)). Ela aparece no menu do usuário, na tela de login da equipe e em `GET /api/health`. Ao lançar uma versão, atualize `frontend/package.json` e `backend/app/core/versao.py` juntos (um teste confere que são iguais).
 
 ---
 
@@ -160,9 +160,9 @@ Regras garantidas no banco:
 
 | Tipo | Quem participa | Regras |
 |---|---|---|
-| **Maratona individual** | 1 aluno por computador | Placar ICPC, penalidade por erro, anti-cheat |
+| **Maratona individual** | 1 aluno por computador | Placar ICPC, penalidade por erro, anti-cheat. Duração de até 24 h (vale também para a maratona em equipe) |
 | **Maratona em equipe** | 1 computador por equipe | Quem cadastra informa o nome da equipe e os membros (nome, RA, curso e período de cada um), dentro do mínimo e do máximo definidos na sala (padrão 2 a 3). O RA é único na sala. Envios, infrações e nota são da equipe; qualquer membro pode reabrir a prova com o código de reentrada |
-| **Classe** | 1 aluno | Atividades com começo e fim, **sem penalidade, sem classificação e sem anti-cheat** (não exige tela cheia, e trocar de aba não pausa). No painel, a aba Placar vira **Progresso** e a aba Infrações some |
+| **Classe** | 1 aluno | Atividades com começo e fim, que podem ficar **abertas por dias, semanas ou meses** (até 180 dias: na criação você escolhe a data de término, com atalhos de 1 semana e 1 mês). **Sem penalidade, sem classificação e sem anti-cheat** (não exige tela cheia, e trocar de aba não pausa). No painel, a aba Placar vira **Progresso** e a aba Infrações some |
 
 Nas exportações (CSV de notas e planilha personalizada) da maratona em equipe sai **uma linha por membro**, com a nota da equipe e a coluna *Equipe*, para lançar a nota de cada RA. Em todos os tipos, o aluno vê no fim as questões que acertou, e a nota que vale é a do professor.
 

@@ -2,6 +2,15 @@
 
 As versões seguem o [versionamento semântico](https://semver.org/lang/pt-BR/). A versão fica em `frontend/package.json` e em `backend/app/core/versao.py`.
 
+## 1.3.0 (17/12/2026)
+
+### Novidades
+- **Classe aberta por dias, semanas ou meses** (até 180 dias). Na criação da classe, em vez da duração em minutos, você escolhe a **data e hora de término**. Há atalhos de 1 dia, 1 semana, 2 semanas e 1 mês, e a classe nova já começa com 1 semana.
+- O cronômetro mostra os dias quando falta mais de 24 h (ex.: "29 dias 23:59:10"), para o aluno e no painel. A lista de salas, o painel e o PDF mostram a duração como "30 dias".
+
+### Mudanças
+- A maratona (individual ou em equipe) continua com no máximo 24 h. Para mais tempo, o sistema orienta a usar o tipo Classe.
+
 ## 1.2.0 (10/12/2026)
 
 ### Novidades
