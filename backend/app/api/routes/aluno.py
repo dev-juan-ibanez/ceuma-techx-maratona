@@ -14,7 +14,7 @@ from sqlalchemy.orm import selectinload
 from app.api.deps import DB, AlunoAtual, AlunoMesmoBloqueado, Judge
 from app.core.config import get_settings
 from app.core.geo import conferir_local
-from app.core.nota import calcular_nota
+from app.core.nota import calcular_nota, melhor_por_questao, percentual
 from app.core.offline import PacoteInvalido, assinar_ancora
 from app.core.ratelimit import exigir_dentro_do_limite, falhas_entrar_ip, falhas_reentrada, ip_do_cliente
 from app.core.security import gerar_token_aluno, hash_token, iguais
@@ -106,12 +106,8 @@ def _progresso(db: DB, aluno: Aluno) -> list[ProgressoQuestaoOut]:
             .group_by(Submissao.questao_id)
         ).all()
     )
-    aceitas = set(
-        db.scalars(
-            select(Submissao.questao_id).where(
-                Submissao.aluno_id == aluno.id, Submissao.status == StatusSubmissao.ACCEPTED
-            )
-        )
+    melhor = melhor_por_questao(
+        db.execute(select(Submissao.questao_id, Submissao.aproveitamento).where(Submissao.aluno_id == aluno.id)).all()
     )
     associacoes = db.scalars(
         select(SalaQuestao)
@@ -127,7 +123,8 @@ def _progresso(db: DB, aluno: Aluno) -> list[ProgressoQuestaoOut]:
             numero=i,
             titulo=sq.questao.titulo,
             tentativas_usadas=uso.get(sq.questao_id, 0),
-            aceita=sq.questao_id in aceitas,
+            aceita=melhor.get(sq.questao_id, 0.0) >= 1.0,
+            percentual=percentual(melhor.get(sq.questao_id, 0.0)),
             aquecimento=sq.questao_id == aquecimento,
         )
         for i, sq in enumerate(ordem_do_aluno(aluno.sala, aluno.id, associacoes), start=1)
@@ -427,6 +424,7 @@ def obter_prova(aluno: AlunoMesmoBloqueado, db: DB) -> ProvaOut:
                     exemplos=[ExemploOut(entrada=c.entrada, saida=c.saida_esperada) for c in q.casos if c.eh_exemplo],
                     tentativas_usadas=por_id[q.id].tentativas_usadas,
                     aceita=por_id[q.id].aceita,
+                    percentual=por_id[q.id].percentual,
                     rascunho_servidor=(
                         RascunhoOut(codigo=r.codigo, atualizado_em=como_utc(r.atualizado_em))
                         if (r := rascunhos.get(q.id))
@@ -447,7 +445,7 @@ def obter_prova(aluno: AlunoMesmoBloqueado, db: DB) -> ProvaOut:
         motivo_encerramento=aluno.motivo_encerramento if aluno.encerrado_pela_equipe else None,
         progresso=progresso,
         nota=calcular_nota(
-            sum(p.aceita for p in progresso if not p.aquecimento), sum(not p.aquecimento for p in progresso)
+            sum(p.percentual for p in progresso if not p.aquecimento) / 100, sum(not p.aquecimento for p in progresso)
         ),
         chave_offline=aluno.chave_offline,
         ancora=_ancora(aluno),
@@ -551,6 +549,7 @@ def enviar(questao_id: int, dados: EnviarIn, aluno: AlunoAtual, db: DB, judge: J
         id_cliente=dados.id_envio,
     )
     casos = [(c.entrada, c.saida_esperada) for c in questao.casos]
+    ocultos = [not c.eh_exemplo for c in questao.casos]
     tempo_ms, memoria_mb, max_tent = questao.limite_tempo_ms, questao.limite_memoria_mb, sala.max_tentativas
     db.add(sub)
     try:
@@ -561,7 +560,7 @@ def enviar(questao_id: int, dados: EnviarIn, aluno: AlunoAtual, db: DB, judge: J
 
     # 2) Executa. Falha de infraestrutura => a tentativa é devolvida ao aluno.
     try:
-        r = judge.avaliar(dados.codigo, casos, tempo_ms, memoria_mb)
+        r = judge.avaliar(dados.codigo, casos, tempo_ms, memoria_mb, ocultos)
     except (SandboxError, ValueError) as exc:
         try:
             db.delete(sub)
@@ -577,6 +576,7 @@ def enviar(questao_id: int, dados: EnviarIn, aluno: AlunoAtual, db: DB, judge: J
     sub.status = r.status
     sub.casos_aprovados = r.casos_aprovados
     sub.casos_total = r.casos_total
+    sub.aproveitamento = r.aproveitamento
     sub.tempo_execucao_ms = r.tempo_max_ms
     sub.memoria_kb = r.memoria_max_kb
     sub.stderr = r.stderr_completo
@@ -590,7 +590,8 @@ def enviar(questao_id: int, dados: EnviarIn, aluno: AlunoAtual, db: DB, judge: J
         ) from exc
 
     # 4) Acabou para este aluno? (todas aceitas ou sem tentativas restantes)
-    concluida = _concluiu_tudo(_progresso(db, aluno), max_tent)
+    progresso = _progresso(db, aluno)
+    concluida = _concluiu_tudo(progresso, max_tent)
     if concluida and aluno.finalizado_em is None:
         aluno.finalizado_em = agora_utc()
         db.commit()
@@ -605,6 +606,8 @@ def enviar(questao_id: int, dados: EnviarIn, aluno: AlunoAtual, db: DB, judge: J
         tempo_execucao_ms=r.tempo_max_ms,
         mensagem=r.mensagem_publica,
         prova_concluida=concluida,
+        percentual=percentual(r.aproveitamento),
+        melhor_percentual=next((p.percentual for p in progresso if p.questao_id == questao.id), 0),
     )
 
 
@@ -632,6 +635,8 @@ def _submissao_ja_feita(db: DB, aluno: Aluno, sub: Submissao) -> SubmissaoOut:
         tempo_execucao_ms=sub.tempo_execucao_ms,
         mensagem=mensagem,
         prova_concluida=aluno.finalizado_em is not None,
+        percentual=percentual(sub.aproveitamento),
+        melhor_percentual=next((p.percentual for p in _progresso(db, aluno) if p.questao_id == sub.questao_id), 0),
     )
 
 

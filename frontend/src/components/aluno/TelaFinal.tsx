@@ -12,7 +12,8 @@ export default function TelaFinal({ prova, onSair }: { prova: Prova; onSair: () 
   // A de aquecimento não vale nota: fica fora das contas.
   const valem = progresso.filter((p) => !p.aquecimento);
   const total = valem.length;
-  const resolvidas = valem.filter((p) => p.aceita).length;
+  // Acertou = 100% ou acerto parcial (passou em parte dos testes).
+  const resolvidas = valem.filter((p) => p.aceita || (p.percentual ?? 0) > 0).length;
   const semTentativas = valem.every((p) => p.aceita || p.tentativas_usadas >= sala.max_tentativas);
 
   // A prova acabou: libera o navegador (sair da tela cheia não é mais infração).
@@ -85,7 +86,9 @@ export default function TelaFinal({ prova, onSair }: { prova: Prova; onSair: () 
                     {p.aquecimento && <span className="ml-2 text-xs text-slate-400">(aquecimento, não vale nota)</span>}
                   </span>
                   {p.aceita ? (
-                    <span className="font-semibold text-emerald-400">✓ Aceita</span>
+                    <span className="font-semibold text-emerald-400">✓ Acertou 100%</span>
+                  ) : (p.percentual ?? 0) > 0 ? (
+                    <span className="font-semibold text-amber-300">✓ Acertou {p.percentual}%</span>
                   ) : p.tentativas_usadas > 0 ? (
                     <span className="text-red-300">✗ {plural(p.tentativas_usadas, "envio", "envios")}</span>
                   ) : (

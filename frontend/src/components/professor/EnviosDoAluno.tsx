@@ -170,7 +170,8 @@ export default function EnviosDoAluno({
   const total = envios?.length ?? 0;
   const aquecimento = sala.primeira_aquecimento && sala.questoes.length > 1 ? 1 : null; // não vale nota
   const valem = sala.questoes.filter((q) => q.numero !== aquecimento);
-  const aceitas = valem.filter((q) => porNumero.get(q.numero)?.some((e) => e.status === "accepted")).length;
+  const melhor = (lista: SubmissaoProf[]) => Math.max(0, ...lista.map((e) => (e.status === "accepted" ? 100 : (e.percentual ?? 0))));
+  const aceitas = valem.filter((q) => melhor(porNumero.get(q.numero) ?? []) > 0).length;
 
   return (
     <Modal
@@ -181,7 +182,7 @@ export default function EnviosDoAluno({
       <p className="-mt-2 mb-4 text-sm text-slate-500">
         RA <span className="font-mono">{aluno.ra}</span> ·{" "}
         {plural(total, "envio", "envios")} ·{" "}
-        {plural(aceitas, "questão resolvida", "questões resolvidas")} de{" "}
+        {plural(aceitas, "questão acertada", "questões acertadas")} de{" "}
         {valem.length}
       </p>
       <Avaliacao sala={sala} alunoId={aluno.id} onSalvo={onAvaliado} />
@@ -193,7 +194,8 @@ export default function EnviosDoAluno({
           <nav aria-label="Questões do aluno" className="space-y-1">
             {sala.questoes.map((q) => {
               const lista = porNumero.get(q.numero) ?? [];
-              const ok = lista.some((e) => e.status === "accepted");
+              const pct = melhor(lista);
+              const ok = pct >= 100;
               const ativo = q.questao_id === questaoAtual?.questao_id;
               return (
                 <button
@@ -217,6 +219,10 @@ export default function EnviosDoAluno({
                   {ok ? (
                     <span className="rounded bg-emerald-500 px-1.5 text-xs font-bold text-white">
                       ✓
+                    </span>
+                  ) : pct > 0 ? (
+                    <span className="rounded bg-amber-100 px-1.5 text-xs font-bold text-amber-800" title="Acerto parcial (melhor envio)">
+                      {pct}%
                     </span>
                   ) : lista.length ? (
                     <span className="rounded bg-red-100 px-1.5 text-xs font-bold text-red-700">
@@ -258,6 +264,9 @@ export default function EnviosDoAluno({
                       )}
                       <span className="text-slate-600">
                         {e.casos_aprovados}/{e.casos_total} testes
+                        {e.status !== "accepted" && (e.percentual ?? 0) > 0 && (
+                          <strong className="ml-1 text-amber-700">· acerto parcial {e.percentual}%</strong>
+                        )}
                       </span>
                       <span
                         className="text-slate-600"

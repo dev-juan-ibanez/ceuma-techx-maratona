@@ -156,7 +156,7 @@ def processar_pacote(db: Session, judge: JudgeService, aluno: Aluno, pacote: dic
         # API inteira (achado do teste de segurança).
         db.commit()
         try:
-            r = judge.avaliar(codigo, casos, tempo_ms, memoria_mb)
+            r = judge.avaliar(codigo, casos, tempo_ms, memoria_mb, [not c.eh_exemplo for c in q.casos])
         except SandboxError:
             item.motivo = "juiz indisponível"
             rel.interrompido = "O juiz ficou indisponível. Importe o arquivo de novo: o que já entrou não duplica."
@@ -176,6 +176,7 @@ def processar_pacote(db: Session, judge: JudgeService, aluno: Aluno, pacote: dic
                 status=r.status,
                 casos_aprovados=r.casos_aprovados,
                 casos_total=r.casos_total,
+                aproveitamento=r.aproveitamento,
                 tempo_execucao_ms=r.tempo_max_ms,
                 memoria_kb=r.memoria_max_kb,
                 stderr=r.stderr_completo,

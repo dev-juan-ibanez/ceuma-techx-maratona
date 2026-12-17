@@ -10,7 +10,7 @@ from fpdf.enums import XPos, YPos
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.nota import calcular_nota
+from app.core.nota import calcular_nota, percentual
 from app.models import Aluno, Infracao, Sala, StatusSubmissao, Submissao
 from app.models.base import como_utc
 from app.models.enums import OrigemEnvio, TipoInfracao, rotulo_faixa
@@ -75,34 +75,41 @@ def montar_placar(db: Session, sala: Sala) -> list[PlacarLinhaOut]:
 
     linhas = []
     for a in alunos:
-        resolvidas, penalidade, colunas = 0, 0, []
+        resolvidas, pontos, penalidade, colunas = 0, 0.0, 0, []
         aquecimento = sala.id_aquecimento
         for sq in sala.questoes:
             envios = por_aluno_questao.get((a.id, sq.questao_id), [])
-            ac = next((s for s in envios if s.status is StatusSubmissao.ACCEPTED), None)
-            if ac:
+            # Vale o MELHOR envio (acerto parcial conta, com o percentual); no empate, o mais antigo.
+            melhor = max(envios, key=lambda s: (s.aproveitamento or 0.0, -s.tentativa), default=None)
+            if melhor is not None and not (melhor.aproveitamento or 0) > 0:
+                melhor = None
+            pct = percentual(melhor.aproveitamento) if melhor else 0
+            if melhor:
                 # Erro de compilação não penaliza (regra ICPC).
                 erros = sum(
                     1
                     for s in envios
-                    if s.tentativa < ac.tentativa and s.status is not StatusSubmissao.COMPILATION_ERROR
+                    if s.tentativa < melhor.tentativa and s.status is not StatusSubmissao.COMPILATION_ERROR
                 )
                 if sq.questao_id != aquecimento:  # a de aquecimento não conta nem penaliza
                     resolvidas += 1
+                    pontos += pct / 100
                     if not sala.classe:  # classe (aula) não tem penalidade
-                        penalidade += ac.segundos_desde_inicio + erros * PENALIDADE_ERRO_S
+                        penalidade += melhor.segundos_desde_inicio + erros * PENALIDADE_ERRO_S
             colunas.append(
                 PlacarQuestaoOut(
                     numero=sq.numero,
                     aquecimento=sq.questao_id == aquecimento,
-                    aceita=ac is not None,
+                    aceita=pct >= 100,
+                    percentual=pct,
                     tentativas=len(envios),
-                    segundos=ac.segundos_desde_inicio if ac else None,
+                    segundos=melhor.segundos_desde_inicio if melhor else None,
                 )
             )
-        linhas.append((resolvidas, penalidade, a, colunas))
+        linhas.append((resolvidas, penalidade, a, colunas, pontos))
 
-    linhas.sort(key=lambda t: (-t[0], t[1], t[2].nome_completo))
+    # Classificação: mais pontos (soma dos percentuais), depois menos penalidade.
+    linhas.sort(key=lambda t: (-round(t[4], 6), t[1], t[2].nome_completo))
     return [
         PlacarLinhaOut(
             posicao=i + 1,
@@ -112,7 +119,8 @@ def montar_placar(db: Session, sala: Sala) -> list[PlacarLinhaOut]:
             faixa=a.faixa,
             faixa_preta=a.faixa_preta,
             resolvidas=r,
-            nota=calcular_nota(r, sala.total_que_vale),
+            nota=calcular_nota(pts, sala.total_que_vale),
+            pontos=round(pts, 2),
             nota_professor=a.nota_professor,
             zerado=a.zerado,
             penalidade_s=p,
@@ -121,7 +129,7 @@ def montar_placar(db: Session, sala: Sala) -> list[PlacarLinhaOut]:
                 MembroOut(nome_completo=m.nome_completo, ra=m.ra, curso=m.curso, periodo=m.periodo) for m in a.membros
             ],
         )
-        for i, (r, p, a, cols) in enumerate(linhas)
+        for i, (r, p, a, cols, pts) in enumerate(linhas)
     ]
 
 
@@ -185,6 +193,7 @@ def gerar_csv_submissoes(db: Session, sala: Sala) -> bytes:
                 STATUS_PT[s.status],
                 s.casos_aprovados,
                 s.casos_total,
+                f"{percentual(s.aproveitamento or 0)}%",
                 hms(s.segundos_desde_inicio),
                 s.tempo_execucao_ms,
                 como_utc(s.criado_em).isoformat(),
@@ -205,6 +214,7 @@ def gerar_csv_submissoes(db: Session, sala: Sala) -> bytes:
             "Status",
             "Casos aprovados",
             "Casos total",
+            "Aproveitamento",
             "Tempo gasto",
             "Tempo de execução (ms)",
             "Enviado em (UTC)",

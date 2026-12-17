@@ -11,7 +11,7 @@ Bem-vindo(a) à maratona! Esta é a **questão de aquecimento**: serve para voc�
 
 1. Leia a entrada com `input()` — cada chamada lê **uma linha**.
 2. Calcule a resposta.
-3. Imprima com `print()` **exatamente** no formato pedido (maiúsculas, espaços e pontuação contam!).
+3. Imprima com `print()` **exatamente** no formato pedido (espaços e pontuação contam; maiúsculas e minúsculas, não).
 4. Clique em **▶ Executar** para rodar os **testes abertos** (os exemplos abaixo). É ilimitado e não gasta envio.
 5. Quando os testes abertos derem *Accepted*, clique em **Enviar**. O juiz roda também os **testes fechados**: testes internos que você não vê. A questão só é aceita se passar em todos.
 

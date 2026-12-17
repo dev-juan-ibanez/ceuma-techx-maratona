@@ -99,6 +99,8 @@ export interface QuestaoProva {
   exemplos: { entrada: string; saida: string }[];
   tentativas_usadas: number;
   aceita: boolean;
+  /** Melhor aproveitamento (0 a 100). > 0 = acertou, mesmo que parcialmente. */
+  percentual?: number;
   aquecimento?: boolean; // 1ª questão, só para aprender o sistema: não vale nota
   rascunho_servidor: { codigo: string; atualizado_em: string } | null;
 }
@@ -109,6 +111,8 @@ export interface ProgressoQuestao {
   titulo: string;
   tentativas_usadas: number;
   aceita: boolean;
+  /** Melhor aproveitamento (0 a 100). > 0 = acertou, mesmo que parcialmente. */
+  percentual?: number;
   aquecimento?: boolean;
 }
 
@@ -149,6 +153,10 @@ export interface Submissao {
   tempo_execucao_ms: number | null;
   mensagem: string | null;
   prova_concluida: boolean;
+  /** Aproveitamento deste envio (0 a 100); entre 1 e 99 = acerto parcial (pode reenviar). */
+  percentual?: number;
+  /** O melhor da questão até agora (é o que vale). */
+  melhor_percentual?: number;
 }
 
 export interface EstadoAntiCheat {
@@ -306,7 +314,17 @@ export interface PlacarLinha {
   zerado?: boolean;
   penalidade_s: number;
   membros?: Membro[];
-  questoes: { numero: number; aquecimento?: boolean; aceita: boolean; tentativas: number; segundos: number | null }[];
+  /** Soma dos percentuais (100% + 60% = 1,6). */
+  pontos?: number;
+  questoes: {
+    numero: number;
+    aquecimento?: boolean;
+    aceita: boolean;
+    /** 0 a 100; entre 1 e 99 = acerto parcial */
+    percentual?: number;
+    tentativas: number;
+    segundos: number | null;
+  }[];
 }
 
 export interface SubmissaoProf {
@@ -319,6 +337,8 @@ export interface SubmissaoProf {
   status: Status;
   casos_aprovados: number;
   casos_total: number;
+  /** Aproveitamento do envio (0 a 100). */
+  percentual?: number;
   tempo_execucao_ms: number | null;
   segundos_desde_inicio: number;
   criado_em: string;

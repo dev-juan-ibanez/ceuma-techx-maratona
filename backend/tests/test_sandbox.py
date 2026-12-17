@@ -110,3 +110,26 @@ def test_fork_bomb_contido(judge):
     assert r.status in (S.TIME_LIMIT_EXCEEDED, S.RUNTIME_ERROR, S.MEMORY_LIMIT_EXCEEDED)
     # E o sandbox continua saudável para o próximo aluno:
     assert avaliar(judge, "a, b = map(int, input().split())\nprint(f'SOMA = {a+b}')").status is S.ACCEPTED
+
+
+def test_acerto_parcial_no_juiz_real(judge):
+    # dobra o número, mas erra quando ele é ímpar: 2 de 4 casos (os pares), com fechados entre eles
+    casos = [("2\n", "4\n"), ("3\n", "6\n"), ("4\n", "8\n"), ("5\n", "10\n")]
+    codigo = "n = int(input())\nprint(n * 2 if n % 2 == 0 else 0)\n"
+    r = judge.avaliar(codigo, casos, 1000, 64, [False, True, True, True])
+    assert r.status is S.WRONG_ANSWER and r.casos_aprovados == 2 and r.aproveitamento == 0.5
+
+
+def test_maiusculas_nao_importam_no_juiz_real(judge):
+    r = judge.avaliar("print('ola, ' + input().upper() + '!')", [("Ana\n", "Ola, Ana!\n")], 1000, 64)
+    assert r.status is S.ACCEPTED
+
+
+def test_runner_para_depois_de_dois_estouros_de_tempo(judge):
+    import time
+
+    casos = [(f"{i}\n", "x\n") for i in range(6)]
+    inicio = time.monotonic()
+    r = judge.avaliar("while True: pass", casos, 500, 64)
+    assert r.status is S.TIME_LIMIT_EXCEEDED and r.aproveitamento == 0.0
+    assert time.monotonic() - inicio < 6  # sem a parada, seriam 6 casos x ~1 s de parede

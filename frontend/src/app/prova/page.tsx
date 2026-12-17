@@ -14,6 +14,7 @@ import {
 } from "@/components/aluno/useAntiCheat";
 import Cronometro from "@/components/Cronometro";
 import EditorCodigo from "@/components/EditorCodigo";
+import { useConfirmar } from "@/components/Modal";
 import { Botao, Carregando } from "@/components/ui";
 import { api, ApiError, sessao } from "@/lib/api";
 import {
@@ -114,8 +115,10 @@ function passosDoTour(maxTentativas: number, nQuestoes: number): PassoTour[] {
           <br />• <strong>Fechados</strong>: são testes internos do juiz. Você{" "}
           <strong>não</strong> vê esses testes; eles só rodam quando você clica
           em <strong>Enviar</strong>.
-          <br />A saída do seu programa precisa ser <strong>idêntica</strong> à
-          esperada: maiúsculas, espaços e pontuação contam.
+          <br />A saída do seu programa precisa ser igual à esperada: espaços e
+          pontuação contam (maiúsculas e minúsculas, não). Se passar em parte
+          dos testes fechados, a questão já conta como acertada, com o
+          percentual.
         </>
       ),
     },
@@ -249,6 +252,7 @@ export default function PaginaProva() {
     "enviar" | "entregar" | "concluida" | null
   >(null);
   const [tourAberto, setTourAberto] = useState(false);
+  const { confirmar: confirmarSaida, modalConfirmacao: modalSairTelaCheia } = useConfirmar();
   const situacaoRef = useRef<string | null>(null);
   const versaoQuestoesRef = useRef<string | null>(null);
   const atualIdRef = useRef<number | null>(null);
@@ -629,7 +633,20 @@ export default function PaginaProva() {
       !outraAba &&
       modal !== "concluida",
     onInfracao: aoInfringir,
+    onEsc: () => void perguntarSairTelaCheia(),
   });
+
+  // Esc em tela cheia: confirma antes de sair (evita a pausa por um Esc sem querer).
+  async function perguntarSairTelaCheia() {
+    const sair = await confirmarSaida({
+      titulo: "Deseja sair da tela cheia?",
+      mensagem: "Se você sair da tela cheia, a prova será pausada e o professor será avisado.",
+      confirmar: "Sim, sair",
+      cancelar: "Cancelar",
+      perigo: true,
+    });
+    if (sair && document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+  }
 
   async function iniciar() {
     if (!classe) await entrarEmTelaCheia();
@@ -689,7 +706,7 @@ export default function PaginaProva() {
 
   // Só as que valem nota (a de aquecimento fica de fora da conta).
   const resolvidas = useMemo(
-    () => prova?.questoes.filter((q) => q.aceita && !q.aquecimento).length ?? 0,
+    () => prova?.questoes.filter((q) => (q.aceita || (q.percentual ?? 0) > 0) && !q.aquecimento).length ?? 0,
     [prova],
   );
   const totalQueVale =
@@ -985,6 +1002,7 @@ export default function PaginaProva() {
                     ...q,
                     tentativas_usadas: q.tentativas_usadas + 1,
                     aceita: q.aceita || sub.status === "accepted",
+                    percentual: Math.max(q.percentual ?? 0, sub.melhor_percentual ?? sub.percentual ?? 0),
                   }
                 : q,
             ),
@@ -1198,13 +1216,15 @@ export default function PaginaProva() {
                 key={q.id}
                 onClick={() => irPara(i)}
                 aria-current={i === atual}
-                title={`${q.titulo}${q.aquecimento ? " (aquecimento, não vale nota)" : ""}${q.aceita ? " (aceita)" : esgotada ? " (sem tentativas)" : ""}`}
+                title={`${q.titulo}${q.aquecimento ? " (aquecimento, não vale nota)" : ""}${q.aceita ? " (aceita)" : (q.percentual ?? 0) > 0 ? ` (acertou ${q.percentual}%)` : esgotada ? " (sem tentativas)" : ""}`}
                 className={`flex shrink-0 items-center gap-1 rounded px-3 py-1.5 text-sm font-semibold transition ${
                   i === atual
                     ? "bg-sky-600"
                     : q.aceita
                       ? "bg-emerald-800/70 hover:bg-emerald-700"
-                      : esgotada
+                      : (q.percentual ?? 0) > 0
+                        ? "bg-amber-800/60 hover:bg-amber-700/70"
+                        : esgotada
                         ? "bg-slate-800 text-slate-500"
                         : "bg-slate-800 hover:bg-slate-700"
                 }`}
@@ -1219,6 +1239,8 @@ export default function PaginaProva() {
                   </span>
                 ) : q.aceita ? (
                   <span className="text-emerald-300">✓</span>
+                ) : (q.percentual ?? 0) > 0 ? (
+                  <span className="text-xs text-amber-200">{q.percentual}%</span>
                 ) : q.tentativas_usadas > 0 ? (
                   <span className="text-xs text-red-300">
                     {q.tentativas_usadas}✗
@@ -1408,7 +1430,9 @@ export default function PaginaProva() {
                   <span className="text-xs text-slate-400">
                     {questao.aceita
                       ? "Questão aceita ✓"
-                      : tentativasRestantes > 0
+                      : (questao.percentual ?? 0) > 0
+                        ? `Acertou ${questao.percentual}% · ${tentativasRestantes > 0 ? `${tentativasRestantes} de ${sala.max_tentativas} envios para melhorar` : "sem envios restantes"}`
+                        : tentativasRestantes > 0
                         ? `${tentativasRestantes} de ${sala.max_tentativas} envios`
                         : "Sem envios restantes"}
                   </span>
@@ -1601,6 +1625,7 @@ export default function PaginaProva() {
       )}
 
       {tourAberto && !pausa && <Tour passos={passos} onFim={fecharTour} />}
+      {modalSairTelaCheia}
 
       {pausa && (
         <div

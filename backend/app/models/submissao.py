@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -46,6 +47,9 @@ class Submissao(Base, TimestampMixin):
     status: Mapped[StatusSubmissao] = mapped_column(enum_col(StatusSubmissao), default=StatusSubmissao.PENDENTE)
     casos_aprovados: Mapped[int] = mapped_column(Integer, default=0)
     casos_total: Mapped[int] = mapped_column(Integer, default=0)
+    # Quanto vale (0 a 1): 1 = Accepted; acerto parcial = aprovados/total quando passou em ao menos
+    # 1 teste fechado; 0 = não vale. Para cada questão vale o MELHOR envio.
+    aproveitamento: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
     tempo_execucao_ms: Mapped[int | None] = mapped_column(Integer)  # maior tempo de CPU entre os casos
     memoria_kb: Mapped[int | None] = mapped_column(Integer)
     # "Tempo gasto": segundos entre o início da sala e o envio (critério de desempate do relatório).

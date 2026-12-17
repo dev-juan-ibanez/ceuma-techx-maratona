@@ -121,7 +121,8 @@ export function veredito(r: ResultadoLocal, esperada: string | null): Status | n
   if (r.status === "ce") return "compilation_error";
   if (r.status === "re") return "runtime_error";
   if (esperada === null) return null;
-  if (normalizar(r.stdout) === normalizar(esperada)) return "accepted";
-  const tokens = (s: string) => s.split(/\s+/).filter(Boolean).join(" ");
+  // Maiúsculas e minúsculas não importam (como no juiz do servidor).
+  if (normalizar(r.stdout).toLowerCase() === normalizar(esperada).toLowerCase()) return "accepted";
+  const tokens = (s: string) => s.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
   return tokens(r.stdout) === tokens(esperada) ? "presentation_error" : "wrong_answer";
 }

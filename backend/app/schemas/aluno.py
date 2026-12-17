@@ -175,7 +175,8 @@ class QuestaoProvaOut(BaseModel):
     limite_memoria_mb: int
     exemplos: list[ExemploOut]
     tentativas_usadas: int
-    aceita: bool
+    aceita: bool  # 100% (Accepted): não aceita mais envios
+    percentual: int = 0  # melhor aproveitamento (0 a 100); > 0 = acertou (mesmo parcial)
     rascunho_servidor: RascunhoOut | None = None  # último código salvo no servidor (troca de computador)
 
 
@@ -184,7 +185,8 @@ class ProgressoQuestaoOut(BaseModel):
     numero: int
     titulo: str
     tentativas_usadas: int
-    aceita: bool
+    aceita: bool  # 100% (Accepted)
+    percentual: int = 0  # melhor aproveitamento (0 a 100); > 0 = acertou (mesmo parcial)
     aquecimento: bool = False  # 1ª questão, só para aprender o sistema: não vale nota
     rascunho_servidor: RascunhoOut | None = None  # último código salvo no servidor
 
@@ -260,6 +262,12 @@ class SubmissaoOut(BaseModel):
     tempo_execucao_ms: int | None
     mensagem: str | None
     prova_concluida: bool  # este envio encerrou a prova do aluno (nada mais a fazer)
+    # Aproveitamento deste envio (0 a 100). Entre 1 e 99 = acerto parcial: a questão conta como
+    # acertada com esse percentual, e o aluno pode reenviar para melhorar.
+    percentual: int = 0
+    melhor_percentual: int = (
+        0  # o melhor da questão até agora (é o que vale)
+    )
 
 
 class InfracaoIn(BaseModel):

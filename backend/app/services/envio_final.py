@@ -145,7 +145,13 @@ def _enviar_rascunho(db: Session, judge: JudgeService, sala: Sala, aluno: Aluno,
         db.rollback()  # outro envio ocupou a vaga ao mesmo tempo
         return False
     try:
-        r = judge.avaliar(rascunho.codigo, casos, questao.limite_tempo_ms, questao.limite_memoria_mb)
+        r = judge.avaliar(
+            rascunho.codigo,
+            casos,
+            questao.limite_tempo_ms,
+            questao.limite_memoria_mb,
+            [not c.eh_exemplo for c in questao.casos],
+        )
     except (SandboxError, ValueError):
         db.delete(sub)  # devolve a tentativa
         db.commit()
@@ -153,6 +159,7 @@ def _enviar_rascunho(db: Session, judge: JudgeService, sala: Sala, aluno: Aluno,
     sub.status = r.status
     sub.casos_aprovados = r.casos_aprovados
     sub.casos_total = r.casos_total
+    sub.aproveitamento = r.aproveitamento
     sub.tempo_execucao_ms = r.tempo_max_ms
     sub.memoria_kb = r.memoria_max_kb
     sub.stderr = r.stderr_completo

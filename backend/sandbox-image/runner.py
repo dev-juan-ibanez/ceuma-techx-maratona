@@ -21,6 +21,7 @@ Protocolo:
 
 As saídas ESPERADAS nunca entram no container: a comparação é feita no backend.
 """
+
 import json
 import math
 import os
@@ -101,9 +102,7 @@ def _executar_caso(idx: int, entrada: str, tl_ms: int, mem_mb: int, limite_saida
     cpu_s = max(1, math.ceil(tl_ms / 1000)) + 1  # backstop; o veredito usa o tempo medido
     wall_s = (tl_ms / 1000) * 2 + 0.5
 
-    with open(in_path, "rb") as fin, open(f"{io_dir}/out", "w+b") as fout, open(
-        f"{io_dir}/err", "w+b"
-    ) as ferr:
+    with open(in_path, "rb") as fin, open(f"{io_dir}/out", "w+b") as fout, open(f"{io_dir}/err", "w+b") as ferr:
         inicio = time.monotonic()
         proc = subprocess.Popen(
             [PYTHON, "-I", "-B", SOL_PATH],
@@ -187,6 +186,7 @@ def main() -> None:
         os.chmod(SOL_PATH, 0o644)
 
         resultados = []
+        estouros = 0
         for i, entrada in enumerate(p["inputs"]):
             r = _executar_caso(
                 i,
@@ -197,6 +197,12 @@ def main() -> None:
             )
             resultados.append(r)
             if p.get("stop_on_error") and r["status"] != "ok":
+                break
+            # Mesmo rodando todos os casos (acerto parcial), um código lento ou em laço infinito
+            # não pode segurar o juiz: depois de 2 estouros de tempo, os casos restantes não rodam
+            # (e contam como não aprovados).
+            estouros += r["status"] == "tle"
+            if estouros >= 2:
                 break
         saida = {"ok": True, "results": resultados}
     except Exception as exc:  # noqa: BLE001 - qualquer falha vira erro interno reportado ao host

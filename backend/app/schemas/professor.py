@@ -344,9 +344,10 @@ class InfracaoOut(BaseModel):
 class PlacarQuestaoOut(BaseModel):
     numero: int
     aquecimento: bool = False
-    aceita: bool
+    aceita: bool  # 100%
+    percentual: int = 0  # melhor aproveitamento (0 a 100); entre 1 e 99 = acerto parcial
     tentativas: int
-    segundos: int | None  # momento do Accepted (desde o início)
+    segundos: int | None  # momento do melhor envio (desde o início)
 
 
 class PlacarLinhaOut(BaseModel):
@@ -356,7 +357,8 @@ class PlacarLinhaOut(BaseModel):
     ra: str
     faixa: Faixa
     faixa_preta: bool = False
-    resolvidas: int
+    resolvidas: int  # questões acertadas (mesmo parcialmente)
+    pontos: float = 0.0  # soma dos percentuais (ex.: 100% + 60% = 1,6)
     nota: float
     nota_professor: float | None = None
     zerado: bool = False
@@ -375,6 +377,7 @@ class SubmissaoProfOut(BaseModel):
     status: StatusSubmissao
     casos_aprovados: int
     casos_total: int
+    percentual: int = 0  # aproveitamento do envio (acerto parcial = entre 1 e 99)
     tempo_execucao_ms: int | None
     segundos_desde_inicio: int
     criado_em: datetime

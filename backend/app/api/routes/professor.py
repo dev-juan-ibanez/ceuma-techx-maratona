@@ -13,7 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.api.deps import DB, Judge, ProfessorAtual
 from app.api.routes.aluno import relatorio_out
-from app.core.nota import calcular_nota
+from app.core.nota import calcular_nota, melhor_por_questao, percentual
 from app.core.offline import PacoteInvalido
 from app.core.permissoes import dono_para_criar, eh_dono, exigir_pode_excluir, filtro_dono, filtro_questao_visivel
 from app.core.security import gerar_codigo_sala, hash_token
@@ -689,13 +689,20 @@ def listar_alunos(sala_id: int, prof: ProfessorAtual, db: DB) -> list[AlunoPaine
         ).all()
     )
     filtro_vale = [Submissao.questao_id != s.id_aquecimento] if s.id_aquecimento is not None else []
-    resolv = dict(
-        db.execute(
-            select(Submissao.aluno_id, func.count(func.distinct(Submissao.questao_id)))
-            .where(Submissao.sala_id == s.id, Submissao.status == StatusSubmissao.ACCEPTED, *filtro_vale)
-            .group_by(Submissao.aluno_id)
+    # Melhor aproveitamento por (aluno, questão): acerto parcial conta como acertada, com o percentual.
+    melhor = melhor_por_questao(
+        ((aid, qid), v)
+        for aid, qid, v in db.execute(
+            select(Submissao.aluno_id, Submissao.questao_id, Submissao.aproveitamento).where(
+                Submissao.sala_id == s.id, Submissao.aproveitamento > 0, *filtro_vale
+            )
         ).all()
     )
+    resolv: dict[int, int] = {}
+    pontos: dict[int, float] = {}
+    for (aid, _), v in melhor.items():
+        resolv[aid] = resolv.get(aid, 0) + 1
+        pontos[aid] = pontos.get(aid, 0.0) + percentual(v) / 100
     agora = agora_utc()
     return [
         AlunoPainelOut(
@@ -721,7 +728,7 @@ def listar_alunos(sala_id: int, prof: ProfessorAtual, db: DB) -> list[AlunoPaine
             ),
             total_infracoes=infr.get(a.id, 0),
             resolvidas=resolv.get(a.id, 0),
-            nota=calcular_nota(resolv.get(a.id, 0), s.total_que_vale),
+            nota=calcular_nota(pontos.get(a.id, 0.0), s.total_que_vale),
             tentativas=tent.get(a.id, 0),
             ultimo_acesso_em=_ts(a.ultimo_acesso_em),
             finalizado_em=_ts(a.finalizado_em),
@@ -970,6 +977,7 @@ def _submissao_out(sub: Submissao, a: Aluno, numero: int, titulo: str) -> Submis
         status=sub.status,
         casos_aprovados=sub.casos_aprovados,
         casos_total=sub.casos_total,
+        percentual=percentual(sub.aproveitamento or 0),
         tempo_execucao_ms=sub.tempo_execucao_ms,
         segundos_desde_inicio=sub.segundos_desde_inicio,
         criado_em=como_utc(sub.criado_em),

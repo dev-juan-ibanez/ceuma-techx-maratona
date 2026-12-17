@@ -76,7 +76,21 @@ export default function Terminal({
 
       {saida?.tipo === "envio" && (
         <div className="space-y-2">
-          <div className={`text-xl font-black ${cor(saida.sub.status)}`}>{STATUS[saida.sub.status].rotulo}</div>
+          {saida.sub.status !== "accepted" && (saida.sub.percentual ?? 0) > 0 ? (
+            // Acerto parcial: não dizer que errou. A questão conta como acertada com o percentual.
+            <div>
+              <div className="text-xl font-black text-amber-300">✓ Acertou {saida.sub.percentual}% dos testes</div>
+              <div className="font-sans text-sm text-slate-300">
+                A questão já conta como acertada. Se quiser, envie de novo para chegar a 100%: vale o seu melhor envio
+                {(saida.sub.melhor_percentual ?? 0) > (saida.sub.percentual ?? 0)
+                  ? ` (até agora, ${saida.sub.melhor_percentual}%)`
+                  : ""}
+                .
+              </div>
+            </div>
+          ) : (
+            <div className={`text-xl font-black ${cor(saida.sub.status)}`}>{STATUS[saida.sub.status].rotulo}</div>
+          )}
           <div className="text-slate-400">
             Tentativa {saida.sub.tentativa} · {saida.sub.casos_aprovados}/{saida.sub.casos_total} casos ·{" "}
             {saida.sub.tempo_execucao_ms ?? 0} ms · {plural(saida.sub.tentativas_restantes, "tentativa restante", "tentativas restantes")}

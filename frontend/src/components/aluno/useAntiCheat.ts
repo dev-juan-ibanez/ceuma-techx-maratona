@@ -52,25 +52,48 @@ export async function entrarEmTelaCheia(): Promise<boolean> {
   if (!suportaTelaCheia()) return false;
   try {
     await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+    travarEsc();
     return true;
   } catch {
     return false;
   }
 }
 
+/**
+ * Chrome/Edge: com a tela cheia ligada, a "Keyboard Lock API" entrega o Esc à página em vez de
+ * sair da tela cheia na hora. Assim a prova pergunta antes ("Deseja sair da tela cheia?") e um
+ * Esc sem querer não pausa a prova. (Segurar o Esc por 2 s ainda sai: é regra do navegador.)
+ * Firefox e Safari não têm essa API: lá o Esc sai direto, como antes.
+ */
+function travarEsc() {
+  const teclado = (navigator as Navigator & { keyboard?: { lock?: (teclas: string[]) => Promise<void> } }).keyboard;
+  void teclado?.lock?.(["Escape"]).catch(() => {});
+}
+
+/** Esc deve ficar com o editor quando ele está usando (fechar sugestões, busca etc.). */
+function escDoEditor(): boolean {
+  return !!document.querySelector(
+    ".monaco-editor .suggest-widget.visible, .monaco-editor .parameter-hints-widget.visible, .monaco-editor .find-widget.visible",
+  );
+}
+
 interface Opcoes {
   /** Monitorar? (só durante a prova, e não enquanto já está pausado) */
   ativo: boolean;
   onInfracao: (tipo: TipoInfracao, detalhes: string) => void;
+  /** Esc em tela cheia (com o Esc travado): perguntar se quer mesmo sair. */
+  onEsc?: () => void;
 }
 
-export function useAntiCheat({ ativo, onInfracao }: Opcoes) {
+export function useAntiCheat({ ativo, onInfracao, onEsc }: Opcoes) {
   const [emTelaCheia, setEmTelaCheia] = useState(false);
   const ultimoEvento = useRef(0);
   const callback = useRef(onInfracao);
+  const aoEsc = useRef(onEsc);
   useEffect(() => {
     callback.current = onInfracao;
-  }, [onInfracao]);
+    aoEsc.current = onEsc;
+  }, [onInfracao, onEsc]);
 
   // Trocar de aba dispara blur + visibilitychange (+ fullscreenchange): agrupa em 1 infração.
   const reportar = useCallback((tipo: TipoInfracao, detalhes: string) => {
@@ -211,6 +234,13 @@ export function useAntiCheat({ ativo, onInfracao }: Opcoes) {
     };
 
     const naTecla = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && document.fullscreenElement) {
+        // Com uma janela aberta, o Esc é dela (fecha/cancela); no editor, fecha as sugestões.
+        if (document.querySelector('[role="dialog"]') || escDoEditor()) return;
+        e.preventDefault();
+        aoEsc.current?.();
+        return;
+      }
       if (naTeclaCaptura(e)) return;
       const atalho = ehAtalhoBloqueado(e);
       if (atalho) {

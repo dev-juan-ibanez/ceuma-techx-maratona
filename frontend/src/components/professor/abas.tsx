@@ -502,7 +502,15 @@ export function AbaPlacar({ sala }: { sala: Sala }) {
                       })
                     }
                   >
-                    {q.aceita ? (
+                    {!q.aceita && (q.percentual ?? 0) > 0 ? (
+                      <div
+                        className="rounded bg-amber-400 px-2 py-1 text-xs font-bold text-amber-950"
+                        title="Acerto parcial (melhor envio)"
+                      >
+                        {q.percentual}%
+                        <div className="font-normal">{q.tentativas} env.</div>
+                      </div>
+                    ) : q.aceita ? (
                       <div className="rounded bg-emerald-500 px-2 py-1 text-xs font-bold text-white">
                         {hms(q.segundos)}
                         <div className="font-normal">{q.tentativas} env.</div>

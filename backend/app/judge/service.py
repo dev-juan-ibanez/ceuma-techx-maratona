@@ -65,6 +65,9 @@ class ResultadoAvaliacao:
     mensagem_publica: str | None  # o que o aluno pode ver
     stderr_completo: str | None  # só para o professor
     detalhes: list[S] = field(default_factory=list)
+    # Quanto do envio vale (0 a 1): 1 = Accepted; parcial = aprovados/total, mas só se passou em ao
+    # menos 1 teste FECHADO (só acertar o exemplo visível, ex.: imprimindo a saída dele, não conta).
+    aproveitamento: float = 0.0
 
 
 class Sandbox(Protocol):
@@ -107,12 +110,20 @@ class JudgeService:
             for (entrada, esperada), b in zip(casos, brutos, strict=False)
         ]
 
-    def avaliar(self, codigo: str, casos: list[tuple[str, str]], tempo_ms: int, memoria_mb: int) -> ResultadoAvaliacao:
-        """Botão "Enviar": roda em TODOS os casos e para no primeiro erro (estilo Beecrowd)."""
+    def avaliar(
+        self,
+        codigo: str,
+        casos: list[tuple[str, str]],
+        tempo_ms: int,
+        memoria_mb: int,
+        ocultos: list[bool] | None = None,
+    ) -> ResultadoAvaliacao:
+        """Botão "Enviar": roda em TODOS os casos (acerto parcial). O veredito é o do 1º caso que
+        falhou; `ocultos[i]` diz se o caso i é fechado (sem a lista, todos contam como fechados)."""
         if not casos:
             raise ValueError("Questão sem casos de teste")
         brutos = self._sandbox.executar(
-            codigo, [e for e, _ in casos], self._limites(tempo_ms, memoria_mb), parar_no_erro=True
+            codigo, [e for e, _ in casos], self._limites(tempo_ms, memoria_mb), parar_no_erro=False
         )
 
         detalhes: list[S] = []
@@ -120,12 +131,25 @@ class JudgeService:
             st = classificar(b, esperada)
             assert st is not None
             detalhes.append(st)
-            if st is not S.ACCEPTED:
-                break
+        # Casos que não rodaram (o runner para após 2 estouros de tempo) contam como não aprovados.
 
         aprovados = sum(1 for d in detalhes if d is S.ACCEPTED)
-        final = S.ACCEPTED if aprovados == len(casos) else detalhes[-1]
-        ultimo = brutos[len(detalhes) - 1] if brutos else None
+        indice_erro = next((i for i, d in enumerate(detalhes) if d is not S.ACCEPTED), None)
+        if aprovados == len(casos):
+            final = S.ACCEPTED
+        elif indice_erro is not None:
+            final = detalhes[indice_erro]
+        else:
+            final = S.TIME_LIMIT_EXCEEDED  # todos os que rodaram passaram, mas o resto não rodou
+        ultimo = brutos[indice_erro if indice_erro is not None else len(brutos) - 1] if brutos else None
+        fechados = ocultos if ocultos is not None else [True] * len(casos)
+        passou_fechado = any(d is S.ACCEPTED and fechados[i] for i, d in enumerate(detalhes))
+        if final is S.ACCEPTED:
+            aproveitamento = 1.0
+        elif final is S.COMPILATION_ERROR or not passou_fechado:
+            aproveitamento = 0.0
+        else:
+            aproveitamento = aprovados / len(casos)
 
         mensagem = None
         if final is S.COMPILATION_ERROR and ultimo:
@@ -142,4 +166,5 @@ class JudgeService:
             mensagem_publica=mensagem,
             stderr_completo=(ultimo.stderr or None) if ultimo else None,
             detalhes=detalhes,
+            aproveitamento=aproveitamento,
         )
