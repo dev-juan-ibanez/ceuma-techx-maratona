@@ -2,6 +2,21 @@
 
 As versões seguem o [versionamento semântico](https://semver.org/lang/pt-BR/). A versão fica em `frontend/package.json` e em `backend/app/core/versao.py`.
 
+## 1.4.0 (17/12/2026)
+
+### Novidades
+- **Esc pergunta antes de sair da tela cheia.** Na maratona, apertar Esc abre a janela "Deseja sair da tela cheia?" com **Sim, sair** e **Cancelar**: um Esc sem querer não pausa mais a prova. Funciona no Chrome e no Edge (Keyboard Lock API); segurar o Esc por 2 s ainda sai, por regra do navegador. No Firefox e no Safari, o Esc sai direto, como antes.
+- **Acerto parcial.** O envio roda **todos** os testes (antes parava no primeiro erro). Se passar em parte deles, incluindo ao menos 1 teste fechado, a questão conta como **acertada com o percentual** (ex.: 3 de 5 = 60%). O aluno vê "✓ Acertou 60% dos testes", em vez do erro, e pode reenviar para chegar a 100%; vale o melhor envio.
+  - Acertar só o exemplo visível (ex.: imprimindo a saída dele) não conta.
+  - A **nota automática** usa o percentual: 100% + 60% em 2 questões = 1,6 de 2 = 8,0. O placar soma os percentuais e mostra "60%" na célula. A nota do professor continua sendo a que vale.
+  - Para não travar o juiz, depois de 2 estouros de tempo os testes restantes não rodam e contam como não aprovados.
+- **Maiúsculas e minúsculas não importam** na comparação da saída ("dobro: 4" vale como "Dobro: 4"), no servidor e no Executar sem internet. Espaços, pontuação e acentos continuam contando.
+
+### Mudanças
+- O CSV de envios ganhou a coluna "Aproveitamento".
+- Migração `e8b4c1d6f2a7`: coluna `aproveitamento` em `submissoes`. Os envios antigos aceitos valem 100%. Ela roda sozinha ao subir a API.
+- A imagem do runner (`maratona-runner`) mudou: o `docker compose up --build` a reconstrói.
+
 ## 1.3.0 (17/12/2026)
 
 ### Novidades

@@ -10,7 +10,7 @@ Plataforma de maratona de programação em Python. A prova tem interface no esti
 | Juiz | Serviço separado que usa `docker-py` para criar containers `python:3.11-alpine` endurecidos |
 | Entrada | nginx (proxy reverso, a única porta pública) |
 
-**Versão atual: 1.3.0** (veja o [CHANGELOG](CHANGELOG.md)). Ela aparece no menu do usuário, na tela de login da equipe e em `GET /api/health`. Ao lançar uma versão, atualize `frontend/package.json` e `backend/app/core/versao.py` juntos (um teste confere que são iguais).
+**Versão atual: 1.4.0** (veja o [CHANGELOG](CHANGELOG.md)). Ela aparece no menu do usuário, na tela de login da equipe e em `GET /api/health`. Ao lançar uma versão, atualize `frontend/package.json` e `backend/app/core/versao.py` juntos (um teste confere que são iguais).
 
 ---
 
@@ -103,7 +103,9 @@ Regras garantidas no banco:
 - **Tour guiado** só na primeira entrada (14 passos, destacando cada parte da tela). Pode ser revisto pelo botão **?**. Quem **recarrega a página**, volta de uma **infração** ou de um **bloqueio** não vê de novo boas-vindas, regras nem tutorial: só o botão "Continuar prova em tela cheia" (o navegador exige um clique para voltar à tela cheia). A questão 1 é de aquecimento e explica o sistema no próprio enunciado.
 - **Questões embaralhadas** (opção da sala, ligada por padrão nas salas novas): a 1ª, de aquecimento, é sempre a primeira; as demais aparecem numa ordem diferente para cada aluno, sempre a mesma para ele (recarregar ou trocar de computador não muda). A opção não pode ser trocada depois que alunos entraram. O aluno vê 1, 2, 3… na ordem dele; o professor, o placar e os relatórios usam a numeração da sala.
 - Questões numeradas **1, 2, 3…** O aluno navega livremente, em qualquer ordem, pelas abas ou pelos links "← Questão 2 / Questão 4 →". O terminal e o rascunho do código ficam guardados por questão.
-- **Testes abertos e fechados:** os abertos são os exemplos, que o aluno vê. Os fechados são internos do juiz e o aluno não os vê. **Executar** é ilimitado (com rate limit de 2 s) e roda os testes abertos ou uma entrada própria. **Enviar** é oficial, limitado a N tentativas, pede confirmação e roda os abertos e os fechados.
+- **Testes abertos e fechados:** os abertos são os exemplos, que o aluno vê. Os fechados são internos do juiz e o aluno não os vê. **Executar** é ilimitado (com rate limit de 2 s) e roda os testes abertos ou uma entrada própria. **Enviar** é oficial, limitado a N tentativas, pede confirmação e roda **todos** os testes, abertos e fechados.
+- **Comparação da saída:** espaços no fim das linhas e linhas vazias no fim são ignorados, e **maiúsculas e minúsculas não importam** ("dobro: 4" vale como "Dobro: 4"). Espaços no meio, pontuação e acentos contam. Quando só o espaçamento difere, o resultado é Presentation Error.
+- **Acerto parcial:** se o envio passa em parte dos testes, incluindo **ao menos 1 fechado**, a questão conta como **acertada com o percentual** (3 de 5 = 60%). O aluno vê "✓ Acertou 60% dos testes", em vez do erro, e pode reenviar com as tentativas que sobraram para chegar a 100%; vale o melhor envio. Acertar só o exemplo visível não conta. Para não travar o juiz, depois de 2 estouros de tempo os testes restantes não rodam e contam como não aprovados.
 - Na barra do editor, ao lado do Enviar: **"Próxima →"** quando a questão está resolvida (ou sem envios), e **"Pular →"** quando ainda está aberta. Os dois levam à próxima questão não resolvida. A questão pulada continua aberta e o aluno volta a ela pelas abas. Depois de um Accepted, o resultado também mostra **"Próxima questão (N) →"**.
 - **Fim da prova para o aluno**, com tela de resultado (**questões que ele acertou**, como "3 de 5", e a situação de cada questão; a nota não aparece, e um aviso diz que o professor responsável fará a revisão dos códigos e a pontuação manual), quem foi encerrado pela equipe vê também o motivo, saída da tela cheia liberada e botão "Sair da sala":
   - o **tempo acaba**;
@@ -111,7 +113,7 @@ Regras garantidas no banco:
   - ele **entrega antes** pelo botão "Entregar". Ao entregar, só vale o que já foi enviado; a janela de confirmação avisa isso.
 - **Envio final automático (não entregou):** quando o tempo acaba, **todos** que não entregaram (inclusive quem ficou bloqueado até o fim sem ninguém liberar) têm o **último código de cada questão não resolvida** enviado automaticamente, usando uma das tentativas que sobraram. Ao zerar o tempo, o navegador salva o código de todas as questões de uma vez, e cerca de 2 minutos depois do fim o servidor julga. Não é enviado: editor vazio ou só com comentários, código igual ao último envio, questão já aceita ou sem tentativas. No painel e no CSV o envio aparece como **automático**, e conta na nota normalmente.
   - **Sem internet no fim:** o servidor não usa o rascunho dele, que está desatualizado. O próprio computador do aluno guarda o envio final na fila offline, e ele chega pela sincronização ou pelo **arquivo do pendrive**.
-- **Nota final de 0 a 10**, só em passos de 0,5 e **arredondada para cima** (9,3 → 9,5; 9,6 → 10). As questões valem o mesmo: nota = resolvidas ÷ total × 10.
+- **Nota final de 0 a 10**, só em passos de 0,5 e **arredondada para cima** (9,3 → 9,5; 9,6 → 10). As questões valem o mesmo, e cada uma conta pelo **percentual do melhor envio**: nota = soma dos percentuais ÷ total × 10 (100% + 60% em 2 questões → 8,0).
 - **Questão de aquecimento** (opção da sala, ligada por padrão nas salas novas): a 1ª questão serve para o aluno aprender a usar o sistema e **não entra na nota nem nas resolvidas** (com 10 questões, a conta é sobre 9). Também não penaliza no placar nem segura a prova aberta: quem resolve todas as que valem termina. O aluno vê "aquecimento · não vale nota" no enunciado, e o placar marca a coluna como "aquec.".
 
 **Sessão do aluno (saiu sem querer)**
@@ -147,6 +149,7 @@ Regras garantidas no banco:
 - **Código do aluno:** botão **💾 Salvar** e **Ctrl+S** guardam o código no **servidor**, sem gastar tentativa. Há também salvamento automático a cada 30 s e ao trocar de questão, só quando houve alteração. Ao trocar de computador (reentrada), o código volta; vale a versão mais recente entre a do navegador e a do servidor.
 
 **Anti-cheat** ([useAntiCheat.ts](frontend/src/components/aluno/useAntiCheat.ts))
+- **Esc pergunta antes:** na tela cheia, Esc abre "Deseja sair da tela cheia?" (**Sim, sair** / **Cancelar**), para um Esc sem querer não pausar a prova. Funciona no Chrome e no Edge (Keyboard Lock API). Segurar o Esc por 2 s ainda sai, por regra do navegador; no Firefox e no Safari, o Esc sai direto.
 - Pausa a prova e registra a infração quando o aluno: troca de aba (Visibility API), sai da tela cheia (Fullscreen API), muda de janela, tenta abrir o DevTools (F12, Ctrl+Shift+I…), **tira print da tela** ou **cola código vindo de fora da prova**.
 - **Colar:** copiar e colar **dentro da prova** é livre, inclusive levar o próprio código de uma questão para outra. Só conta como infração colar um trecho (40+ caracteres) que não foi copiado na própria prova.
 - **Captura de tela:** detecta a tecla Print Screen, o Win+Shift+S (Ferramenta de Captura do Windows) e, no Mac, o Cmd+Shift+3/4/5. O sistema "engole" o número e, com a mira ou a barra de captura na tela, nem o soltar das teclas chega à página; por isso conta como captura: Cmd+Shift soltos sem outra tecla, segurados por mais de 1,2 s, a janela perdendo o foco com eles apertados ou soltos fora da página. Cmd+Shift+Z e outros atalhos do editor não contam. O registro sai como "provável". Ao detectar, tenta trocar a imagem da área de transferência por um aviso.
@@ -405,7 +408,7 @@ O que o sistema **não** faz (ou faz com ressalvas) hoje. Tudo aqui foi medido o
 - O navegador só pede a localização em **HTTPS** (ou localhost). O cabeçalho `Permissions-Policy` libera `geolocation=(self)`.
 
 ### Regras e funcionamento
-- **Nota automática:** todas as questões valem o mesmo; quem não resolve nada fica com **0**; a nota é arredondada para cima em passos de 0,5.
+- **Nota automática:** todas as questões valem o mesmo, pelo percentual do melhor envio (acerto parcial); quem não acerta nada fica com **0**; a nota é arredondada para cima em passos de 0,5.
 - **Editar uma questão durante a prova** muda o julgamento na hora, porque os casos de teste não são versionados.
 - **Reordenar as questões** durante a prova muda a numeração vista pelos alunos. O progresso de cada um é mantido.
 - **Rascunho do código no servidor:** o salvamento automático roda a cada 30 s. Se o navegador travar e o aluno trocar de computador, os últimos segundos podem se perder (a cópia local no computador antigo continua lá).
